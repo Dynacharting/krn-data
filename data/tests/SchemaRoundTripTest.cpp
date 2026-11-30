@@ -189,32 +189,61 @@ std::vector<BookRecord> bookFixtures(const Tables& t) {
   return {a, b, c};
 }
 
+// One snapshot (the Clear, then a bid Add) as of headerA's instant, and an ask
+// Add of another symbol's snapshot. The shape of the vendor's start-of-day
+// block (ENC-1663): every row of one snapshot shares ts_event, the as-of
+// instant, and carries the order's own time in orderTsNs.
 std::vector<SnapshotRecord> snapshotFixtures(const Tables& t) {
   SnapshotRecord a;
   a.header = headerA(t);
-  a.snapshotSeq = 777'000'111ULL;
-  a.level.side = Side::Bid;
-  a.level.price = 190'120'000'000LL;
-  a.level.size = 2'500;
-  a.level.orderCount = 9;
+  a.orderTsNs = 1'728'800'000'000'000'001LL;
+  a.action = BookAction::Clear;
+  a.side = Side::None;
+  a.price = kNoPrice;
+  a.size = 0;
+  a.orderId = 0;
+  a.priority = 42'000'000'001ULL;
+  a.epoch = 3;
+  a.flags = 0x28;   // F_SNAPSHOT | F_BAD_TS_RECV, as the vendor block carries
 
   SnapshotRecord b;
   b.header = headerA(t);
-  b.snapshotSeq = 777'000'111ULL;  // same snapshot, second level
-  b.level.side = Side::Ask;
-  b.level.price = 190'130'000'000LL;
-  b.level.size = 1'800;
-  b.level.orderCount = 4;
+  b.header.providerSeq = 42'000'000'002ULL;  // same snapshot, after the Clear
+  b.orderTsNs = 1'728'850'000'000'000'777LL;
+  b.action = BookAction::Add;
+  b.side = Side::Bid;
+  b.price = 190'120'000'000LL;
+  b.size = 2'500;
+  b.orderId = 18'446'744'073'709'551'615ULL;  // UINT64_MAX
+  b.priority = 42'000'000'002ULL;
+  b.epoch = 3;
+  b.flags = 0x28;
 
   SnapshotRecord c;
   c.header = headerB(t);
-  c.snapshotSeq = 0;
-  c.level.side = Side::Ask;
-  c.level.price = kNoPrice;
-  c.level.size = 0;
-  c.level.orderCount = 0;
+  c.orderTsNs = -2'000'000'000LL;   // pre-epoch is legal
+  c.action = BookAction::Add;
+  c.side = Side::Ask;
+  c.price = -2'500'000'000LL;
+  c.size = 1;
+  c.orderId = 9'001;
+  c.priority = 1;
+  c.epoch = 4'294'967'295U;         // UINT32_MAX
+  c.flags = 0xFFFF;
 
   return {a, b, c};
+}
+
+void expectSnapshotEq(const SnapshotRecord& got, const SnapshotRecord& want) {
+  EXPECT_EQ(got.orderTsNs, want.orderTsNs);
+  EXPECT_EQ(got.action, want.action);
+  EXPECT_EQ(got.side, want.side);
+  EXPECT_EQ(got.price, want.price);
+  EXPECT_EQ(got.size, want.size);
+  EXPECT_EQ(got.orderId, want.orderId);
+  EXPECT_EQ(got.priority, want.priority);
+  EXPECT_EQ(got.epoch, want.epoch);
+  EXPECT_EQ(got.flags, want.flags);
 }
 
 // --- batch surgery ---------------------------------------------------------
@@ -415,12 +444,30 @@ TEST(RoundTripTest, AllFixtureFieldsDifferFromDefault) {
   EXPECT_NE(book.epoch, bdflt.epoch);
   EXPECT_NE(book.flags, bdflt.flags);
 
-  const SnapshotRecord snap = snapshotFixtures(t).front();
+  // Every SnapshotRecord field differs from its default on at least one
+  // fixture row, and both legal actions and both placeable sides appear.
+  const auto snaps = snapshotFixtures(t);
   const SnapshotRecord sdflt;
-  EXPECT_NE(snap.snapshotSeq, sdflt.snapshotSeq);
-  EXPECT_NE(snap.level.price, sdflt.level.price);
-  EXPECT_NE(snap.level.size, sdflt.level.size);
-  EXPECT_NE(snap.level.orderCount, sdflt.level.orderCount);
+  const auto someSnap = [&](auto pred) {
+    return std::any_of(snaps.begin(), snaps.end(), pred);
+  };
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.orderTsNs != sdflt.orderTsNs; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.action != sdflt.action; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.side != sdflt.side; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.price != sdflt.price; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.size != sdflt.size; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.orderId != sdflt.orderId; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.priority != sdflt.priority; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.epoch != sdflt.epoch; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.flags != sdflt.flags; }));
+  for (const BookAction want : {BookAction::Clear, BookAction::Add}) {
+    EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.action == want; }))
+        << "no snapshot fixture carries action " << static_cast<int>(want);
+  }
+  for (const Side want : {Side::Bid, Side::Ask, Side::None}) {
+    EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.side == want; }))
+        << "no snapshot fixture carries side " << static_cast<int>(want);
+  }
 
   const RecordHeader hdr = headerA(t);
   const RecordHeader hdflt;
