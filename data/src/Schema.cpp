@@ -240,10 +240,6 @@ arrow::Result<const ArrayType*> column(const arrow::RecordBatch& batch,
 // check is actually for.
 inline constexpr std::uint8_t kMaxSideValue =
     static_cast<std::uint8_t>(Side::None);
-// A snapshot LEVEL is always on one side of the book, so `Side::None` is out
-// of its domain even though it is a legal `book_events.side` (ENC-1494).
-inline constexpr std::uint8_t kMaxLevelSideValue =
-    static_cast<std::uint8_t>(Side::Ask);
 inline constexpr std::uint8_t kMaxAggressorValue =
     static_cast<std::uint8_t>(Aggressor::Sell);
 inline constexpr std::uint8_t kMaxBookActionValue =
@@ -491,18 +487,20 @@ std::shared_ptr<arrow::Schema> bookEventsSchema() {
   return s;
 }
 
-// NOTE: no longer matches the L1 `krn.book_snapshots` table, which is one row per order since ENC-1663.
+// The columns of `krn.book_snapshots` in DDL order (ENC-1666);
+// `SchemaDdlTest` in data/tests/SchemaRoundTripTest.cpp pins the two together.
+// ts_event is the as-of instant; the order's own ts_event is `order_ts`.
 std::shared_ptr<arrow::Schema> bookSnapshotsSchema() {
   static const auto s = makeSchema({
-      // The resume seq the snapshot was taken at — OrderBookManager's
-      // onSnapshotPerOrder(symbol, orders, snapshotSeq). Shared by every row
-      // of one snapshot, which is what makes the rows a snapshot rather than
-      // a pile of levels (docs/data-layer.md §8.5).
-      arrow::field("snapshot_seq", arrow::uint64(), /*nullable=*/false),
+      arrow::field("order_ts", nanosUtc(), /*nullable=*/false),
+      arrow::field("action", arrow::uint8(), false),
       arrow::field("side", arrow::uint8(), false),
       arrow::field("price", arrow::int64(), false),
       arrow::field("size", arrow::uint64(), false),
-      arrow::field("order_count", arrow::uint32(), false),
+      arrow::field("order_id", arrow::uint64(), false),
+      arrow::field("priority", arrow::uint64(), false),
+      arrow::field("epoch", arrow::uint32(), false),
+      arrow::field("flags", arrow::uint16(), false),
   });
   return s;
 }

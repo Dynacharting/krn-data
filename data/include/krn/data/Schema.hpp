@@ -94,7 +94,7 @@ namespace krn::data {
 
 std::shared_ptr<arrow::Schema> tradesSchema();          // §8.4
 std::shared_ptr<arrow::Schema> bookEventsSchema();      // §8.4  (L2/L3 deltas)
-std::shared_ptr<arrow::Schema> bookSnapshotsSchema();   // §8.5
+std::shared_ptr<arrow::Schema> bookSnapshotsSchema();   // §8.5  (one row per record)
 
 // `quotes` (L1 top-of-book) is NOT POPULATED IN THE FIRST SLICE — there is no
 // mbp-1 in the Databento plan, so top-of-book is computed from the
@@ -124,7 +124,9 @@ inline constexpr std::string_view kSchemaVersionKey = "krn.schema_version";
 //   1  ENC-1481.
 //   2  ENC-1494: `book_events` gains `aggressor`, `side` gains `None` (2), and
 //      `side` on a Trade row is the resting side rather than the aggressor's.
-inline constexpr std::int32_t     kSchemaVersion    = 2;
+//   3  ENC-1666: `book_snapshots` is one row per snapshot record (the table
+//      ENC-1663 shipped) instead of one aggregated level per row.
+inline constexpr std::int32_t     kSchemaVersion    = 3;
 
 // The version string carried in the metadata of every schema above, parsed
 // back out by `schemaVersionOf`. Returns -1 when the key is absent or

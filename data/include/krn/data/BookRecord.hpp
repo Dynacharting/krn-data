@@ -161,19 +161,16 @@ static_assert(sizeof(BookRecord::price) == 8 && sizeof(BookRecord::size) == 8 &&
               sizeof(BookRecord::depth) == 2 && sizeof(BookRecord::epoch) == 4 &&
               sizeof(BookRecord::flags) == 2);
 
-static_assert(sizeof(SnapshotLevel) == 32 && alignof(SnapshotLevel) == 8);
-static_assert(offsetof(SnapshotLevel, side) == 0 &&
-              offsetof(SnapshotLevel, price) == 8 &&
-              offsetof(SnapshotLevel, size) == 16 &&
-              offsetof(SnapshotLevel, orderCount) == 24);
-
-static_assert(sizeof(SnapshotLevel::price) == 8 &&
-              sizeof(SnapshotLevel::size) == 8 &&
-              sizeof(SnapshotLevel::orderCount) == 4);
-
-static_assert(sizeof(SnapshotRecord) == 80 && alignof(SnapshotRecord) == 8);
+static_assert(sizeof(SnapshotRecord) == 96 && alignof(SnapshotRecord) == 8);
 static_assert(offsetof(SnapshotRecord, header) == 0 &&
-              offsetof(SnapshotRecord, snapshotSeq) == 40 &&
-              offsetof(SnapshotRecord, level) == 48);
+              offsetof(SnapshotRecord, orderTsNs) == 40 &&
+              offsetof(SnapshotRecord, action) == 48 &&
+              offsetof(SnapshotRecord, side) == 49 &&
+              offsetof(SnapshotRecord, price) == 56 &&
+              offsetof(SnapshotRecord, size) == 64 &&
+              offsetof(SnapshotRecord, orderId) == 72 &&
+              offsetof(SnapshotRecord, priority) == 80 &&
+              offsetof(SnapshotRecord, epoch) == 88 &&
+              offsetof(SnapshotRecord, flags) == 92);
 
 } // namespace krn::data
