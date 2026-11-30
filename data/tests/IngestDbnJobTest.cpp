@@ -13,6 +13,7 @@
 //
 
 #include "krn/data/IngestJob.hpp"
+#include "krn/data/IngestWindows.hpp"
 #include "krn/data/Verdict.hpp"
 
 #include <arrow/util/compression.h>
@@ -388,6 +389,128 @@ TEST(IngestDbnJob, ADecodedSymbolNotInTheQueryIsExit2) {
   EXPECT_EQ(exitCodeFor(rep.status()), 2) << rep.status().ToString();
   EXPECT_NE(rep.status().message().find("query.symbols"), std::string::npos)
       << rep.status().ToString();
+}
+
+// ===========================================================================
+// ENC-1664: venue-closed days, complete-and-empty, on the calendar's evidence.
+// ===========================================================================
+
+// Every window a plan would record state=1, as the read rule sees them.
+std::vector<IngestWindowRow> recordedRows(const ingest::DbnJobPlan& plan) {
+  std::vector<IngestWindowRow> rows;
+  for (const auto& d : plan.days) rows.push_back({d.fromNs, d.toNs, 1, 1});
+  for (const auto& c : plan.closedDays) rows.push_back({c.fromNs, c.toNs, 1, 1});
+  return rows;
+}
+
+// Fri 10-23 .. Tue 10-27, with files for Friday and Monday only: Tuesday's is
+// MISSING. The weekend is closed and recorded; Tuesday is not, so a request
+// across the weekend is complete and one reaching Tuesday is not.
+TEST(IngestDbnJob, AWeekendIsClosedAndAMissingWeekdayStaysAHole) {
+  const std::uint64_t k1023 = k1027 - 4 * kDay;
+  JobDir j;
+  makeJob(j, "trades", "trades", {"20261023", "20261026"}, k1023, k1027 + kDay);
+  auto plan = ingest::planDbnJob(j.dir(), {});
+  ASSERT_TRUE(plan.ok()) << plan.status().ToString();
+  ASSERT_EQ(plan->closedDays.size(), 2u);
+  EXPECT_EQ(plan->closedDays[0].day, 20261024u);
+  EXPECT_EQ(plan->closedDays[0].fromNs, static_cast<std::int64_t>(k1023 + kDay));
+  EXPECT_EQ(plan->closedDays[0].toNs, static_cast<std::int64_t>(k1023 + 2 * kDay));
+  EXPECT_EQ(plan->closedDays[0].reason, "weekend");
+  EXPECT_EQ(plan->closedDays[1].day, 20261025u);
+
+  const auto rows = recordedRows(*plan);
+  const auto weekend = isComplete(rows, static_cast<std::int64_t>(k1023 + kDay),
+                                  static_cast<std::int64_t>(k1023 + 3 * kDay));
+  EXPECT_TRUE(weekend.complete) << "Sat 10-24 -> Mon 10-26 00:00Z";
+  const auto friToMon = isComplete(rows, static_cast<std::int64_t>(k1023),
+                                   static_cast<std::int64_t>(k1027));
+  EXPECT_TRUE(friToMon.complete) << "Fri 10-23 -> Tue 10-27 00:00Z";
+  const auto withTuesday = isComplete(rows, static_cast<std::int64_t>(k1023 + kDay),
+                                      static_cast<std::int64_t>(k1027 + kDay));
+  EXPECT_FALSE(withTuesday.complete) << "the missing Tuesday must still fail (D11)";
+  ASSERT_TRUE(withTuesday.gap.has_value());
+  EXPECT_EQ(withTuesday.gap->fromNs, static_cast<std::int64_t>(k1027));
+}
+
+// A --day run still records every closed day of the query: a closure depends
+// on no file.
+TEST(IngestDbnJob, ClosedDaysArePlannedWhateverDayIsSelected) {
+  const std::uint64_t k1023 = k1027 - 4 * kDay;
+  JobDir j;
+  makeJob(j, "trades", "trades", {"20261023", "20261026"}, k1023, k1027);
+  auto plan = ingest::planDbnJob(j.dir(), {20261026});
+  ASSERT_TRUE(plan.ok()) << plan.status().ToString();
+  ASSERT_EQ(plan->days.size(), 1u);
+  EXPECT_EQ(plan->closedDays.size(), 2u);
+}
+
+// A closure is clipped to the query, like a day file's window.
+TEST(IngestDbnJob, AClosedDayIsClippedToTheQuery) {
+  const std::uint64_t k1023 = k1027 - 4 * kDay;
+  const std::uint64_t end = k1023 + kDay + 6 * 3600000000000ULL;  // Sat 06:00Z
+  JobDir j;
+  makeJob(j, "trades", "trades", {"20261023"}, k1023, end);
+  auto plan = ingest::planDbnJob(j.dir(), {});
+  ASSERT_TRUE(plan.ok()) << plan.status().ToString();
+  ASSERT_EQ(plan->closedDays.size(), 1u);
+  EXPECT_EQ(plan->closedDays[0].fromNs, static_cast<std::int64_t>(k1023 + kDay));
+  EXPECT_EQ(plan->closedDays[0].toNs, static_cast<std::int64_t>(end));
+}
+
+// The calendar contradicted by the vendor is refused, exit 2: a file for a
+// day it calls closed, or a condition.json entry for one.
+TEST(IngestDbnJob, TheVendorContradictingTheCalendarIsRefused) {
+  const std::uint64_t k1023 = k1027 - 4 * kDay;
+  {
+    JobDir j;
+    makeJob(j, "trades", "trades", {"20261023", "20261024", "20261026"}, k1023, k1027);
+    const auto plan = ingest::planDbnJob(j.dir(), {});
+    ASSERT_FALSE(plan.ok());
+    EXPECT_EQ(exitCodeFor(plan.status()), 2) << plan.status().ToString();
+    EXPECT_NE(plan.status().message().find("delivered a file"), std::string::npos)
+        << plan.status().ToString();
+  }
+  {
+    JobDir j;
+    makeJob(j, "trades", "trades", {"20261023", "20261026"}, k1023, k1027);
+    j.write("condition.json",
+            R"([{"date":"2026-10-23","condition":"available"},)"
+            R"({"date":"2026-10-25","condition":"missing"},)"
+            R"({"date":"2026-10-26","condition":"available"}])");
+    const auto plan = ingest::planDbnJob(j.dir(), {});
+    ASSERT_FALSE(plan.ok());
+    EXPECT_EQ(exitCodeFor(plan.status()), 2) << plan.status().ToString();
+    EXPECT_NE(plan.status().message().find("condition.json"), std::string::npos)
+        << plan.status().ToString();
+  }
+}
+
+// Nick's real NVDA trades job: the closed days are exactly the UTC days no
+// session reaches, every weekday has a file, and the EST Saturdays the vendor
+// delivered (Friday after-hours) are not called closed.
+TEST(IngestDbnJob, RealNvdaTradesJobClosedDaysAreExactlyTheWeekendGaps) {
+  const std::string job = KRN_DATA_NVDA_TRADES_JOB;
+  ASSERT_TRUE(std::filesystem::exists(job + "/metadata.json"))
+      << job << " is missing. Point -DKRN_DATA_NVDA_TRADES_JOB=<dir> at the "
+                "delivered NVDA trades job (ENC-1640); this case fails rather "
+                "than skips.";
+  auto plan = ingest::planDbnJob(job, {});
+  ASSERT_TRUE(plan.ok()) << plan.status().ToString();
+  std::vector<std::uint32_t> closed;
+  for (const auto& c : plan->closedDays) closed.push_back(c.day);
+  const std::vector<std::uint32_t> want{20261017, 20261018, 20261024, 20261025,
+                                        20261031, 20261101, 20261108, 20261115};
+  EXPECT_EQ(closed, want);
+
+  // The whole query [10-17, 11-17) is covered by day files and closures.
+  const auto rows = recordedRows(*plan);
+  const auto all = isComplete(rows, static_cast<std::int64_t>(plan->md.start),
+                              static_cast<std::int64_t>(plan->md.end));
+  EXPECT_TRUE(all.complete) << "first uncovered: "
+                            << (all.gap ? ingest::formatWindow(all.gap->fromNs,
+                                                               all.gap->toNs)
+                                        : std::string("none"));
 }
 
 }  // namespace
