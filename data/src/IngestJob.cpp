@@ -1839,11 +1839,19 @@ arrow::Result<Report> run(const Options& opts) {
         ARROW_ASSIGN_OR_RAISE(const auto n,
                               rowCount(client, spec.table, symbol, c.fromNs, c.toNs));
         if (n != 0) {
+          // A closure an earlier run recorded over this day must not keep
+          // standing once rows refute it: state=3 before refusing.
+          ARROW_RETURN_NOT_OK(writeWindowRow(
+              client, symbol, spec.kind, c.fromNs, c.toNs, /*state=*/3,
+              /*rowsInserted=*/0, /*sessionId=*/0,
+              "venue-calendar closure refuted by rows; job " + plan.md.jobId,
+              "venue-calendar"));
           return asFinding(arrow::Status::Invalid(
               "the venue calendar says ", plan.md.dataset, " had no session on UTC day ",
               c.day, " (", c.reason, "), but krn.", spec.table, " holds ", n,
               " row(s) for ", symbol,
-              " in it. The closure was NOT recorded: rows refute it (SPEC D11)."));
+              " in it. The closure was NOT recorded, and any earlier closure of that "
+              "day was invalidated (state=3): rows refute it (SPEC D11)."));
         }
         ARROW_RETURN_NOT_OK(writeWindowRow(
             client, symbol, spec.kind, c.fromNs, c.toNs, /*state=*/1,
