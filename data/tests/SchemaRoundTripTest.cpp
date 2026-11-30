@@ -1338,6 +1338,149 @@ TEST(CodecRefusalTest, ANullInANonNullableColumnIsRefused) {
   EXPECT_FALSE(st.ok()) << "a null price decoded into a TickRecord";
 }
 
+// ---------------------------------------------------------------------------
+// The Arrow schemas against the ClickHouse DDL (ENC-1666)
+// ---------------------------------------------------------------------------
+//
+// Each canonical Arrow schema is the shape of one L1 table, and the two are
+// written in two languages in two files. ENC-1663 reshaped `book_snapshots`
+// and left the Arrow side behind for want of exactly this test. So the live
+// `CREATE TABLE` block is parsed out of data/schema/clickhouse.sql and its
+// columns compared, by NAME, ORDER and TYPE, against the Arrow schema.
+//
+// Type equivalence is the one the codec and the ArrowStream transport rely on:
+// timestamp(ns, UTC) <-> DateTime64(9, 'UTC'), dictionary<_, utf8> <->
+// LowCardinality(String), boolean <-> UInt8 (ClickHouse stores a bool as a
+// byte), and each integer width to its ClickHouse name.
+
+struct DdlColumn {
+  std::string name;
+  std::string type;
+};
+
+std::string trim(std::string s) {
+  const auto b = s.find_first_not_of(" \t");
+  if (b == std::string::npos) return "";
+  const auto e = s.find_last_not_of(" \t,");
+  return s.substr(b, e - b + 1);
+}
+
+// The columns of `CREATE TABLE IF NOT EXISTS krn.<table>`, in order. Comment
+// lines and INDEX lines are skipped; the type is everything between the name
+// and `CODEC(`, or the end of the line.
+std::vector<DdlColumn> ddlColumns(const std::string& table) {
+  const std::string path =
+      std::string(KRN_TEST_SOURCE_DIR) + "/data/schema/clickhouse.sql";
+  std::ifstream in(path);
+  EXPECT_TRUE(in) << "cannot read " << path;
+  const std::string header =
+      "CREATE TABLE IF NOT EXISTS " + std::string(kL1Database) + "." + table;
+  std::vector<DdlColumn> cols;
+  std::string line;
+  bool inTable = false;
+  while (std::getline(in, line)) {
+    if (!inTable) {
+      inTable = (line == header);
+      continue;
+    }
+    if (line == "(") continue;
+    if (line.rfind(")", 0) == 0) return cols;
+    const std::string body = trim(line);
+    if (body.empty() || body.rfind("--", 0) == 0 || body.rfind("INDEX ", 0) == 0) {
+      continue;
+    }
+    const auto sp = body.find(' ');
+    if (sp == std::string::npos) {
+      ADD_FAILURE() << "unparseable column line in " << table << ": " << line;
+      continue;
+    }
+    std::string type = body.substr(sp + 1);
+    const auto codec = type.find("CODEC(");
+    if (codec != std::string::npos) type = type.substr(0, codec);
+    cols.push_back({body.substr(0, sp), trim(type)});
+  }
+  ADD_FAILURE() << "no complete `" << header << "` block in " << path;
+  return {};
+}
+
+std::string clickHouseTypeOf(const arrow::DataType& t) {
+  switch (t.id()) {
+    case arrow::Type::TIMESTAMP: {
+      const auto& ts = static_cast<const arrow::TimestampType&>(t);
+      if (ts.unit() == arrow::TimeUnit::NANO && ts.timezone() == "UTC") {
+        return "DateTime64(9, 'UTC')";
+      }
+      return "<timestamp " + t.ToString() + ">";
+    }
+    case arrow::Type::DICTIONARY: {
+      const auto& d = static_cast<const arrow::DictionaryType&>(t);
+      if (d.value_type()->id() == arrow::Type::STRING) return "LowCardinality(String)";
+      return "<dictionary " + t.ToString() + ">";
+    }
+    case arrow::Type::BOOL:   return "UInt8";
+    case arrow::Type::UINT8:  return "UInt8";
+    case arrow::Type::UINT16: return "UInt16";
+    case arrow::Type::UINT32: return "UInt32";
+    case arrow::Type::UINT64: return "UInt64";
+    case arrow::Type::INT64:  return "Int64";
+    default:                  return "<unmapped " + t.ToString() + ">";
+  }
+}
+
+void expectSchemaMatchesDdl(const arrow::Schema& schema, const std::string& table) {
+  const auto ddl = ddlColumns(table);
+  ASSERT_FALSE(ddl.empty()) << "anti-vacuity: no DDL columns for " << table;
+  std::vector<std::string> want, got;
+  for (const auto& c : ddl) want.push_back(c.name + " " + c.type);
+  for (const auto& f : schema.fields()) {
+    got.push_back(f->name() + " " + clickHouseTypeOf(*f->type()));
+  }
+  EXPECT_EQ(got, want) << "the Arrow schema and krn." << table
+                       << "'s DDL disagree (name, order or type)";
+}
+
+TEST(SchemaDdlTest, BookSnapshotsMatchesTheDdl) {
+  expectSchemaMatchesDdl(*bookSnapshotsSchema(), "book_snapshots");
+  // The columns ENC-1663 added and the revision-1 ones it removed.
+  EXPECT_NE(bookSnapshotsSchema()->GetFieldIndex("order_ts"), -1);
+  EXPECT_NE(bookSnapshotsSchema()->GetFieldIndex("order_id"), -1);
+  EXPECT_EQ(bookSnapshotsSchema()->GetFieldIndex("snapshot_seq"), -1);
+  EXPECT_EQ(bookSnapshotsSchema()->GetFieldIndex("order_count"), -1);
+}
+
+TEST(SchemaDdlTest, BookEventsMatchesTheDdl) {
+  expectSchemaMatchesDdl(*bookEventsSchema(), "book_events");
+}
+
+TEST(SchemaDdlTest, TradesMatchesTheDdl) {
+  expectSchemaMatchesDdl(*tradesSchema(), "trades");
+}
+
+TEST(SchemaDdlTest, TheComparisonSeesADifference) {
+  // Positive control: a schema that differs from the DDL in one column type,
+  // and one that differs in order, must not compare equal, or the tests above
+  // are agreeing for a reason that is not the columns.
+  const auto ddl = ddlColumns("book_snapshots");
+  ASSERT_GE(ddl.size(), 9u);
+  auto fields = bookSnapshotsSchema()->fields();
+  std::vector<std::string> want;
+  for (const auto& c : ddl) want.push_back(c.name + " " + c.type);
+
+  auto retyped = fields;
+  const int ix = bookSnapshotsSchema()->GetFieldIndex("epoch");
+  ASSERT_GE(ix, 0);
+  retyped[static_cast<std::size_t>(ix)] = arrow::field("epoch", arrow::uint64(), false);
+  std::vector<std::string> got;
+  for (const auto& f : retyped) got.push_back(f->name() + " " + clickHouseTypeOf(*f->type()));
+  EXPECT_NE(got, want);
+
+  auto swapped = fields;
+  std::swap(swapped[swapped.size() - 1], swapped[swapped.size() - 2]);
+  got.clear();
+  for (const auto& f : swapped) got.push_back(f->name() + " " + clickHouseTypeOf(*f->type()));
+  EXPECT_NE(got, want);
+}
+
 // `kL1Database` is the name C++ uses for the L1 database (the benchmarks, the
 // store's Config default); `data/schema/clickhouse.sql` is what creates it. Two
 // spellings of one name drift silently — the symptom is a query against a
