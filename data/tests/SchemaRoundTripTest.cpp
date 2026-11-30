@@ -615,15 +615,43 @@ TEST(RoundTripTest, BookSnapshots) {
   ASSERT_EQ(out.size(), in.size());
   for (std::size_t i = 0; i < in.size(); ++i) {
     SCOPED_TRACE("row " + std::to_string(i));
-    EXPECT_EQ(out[i].snapshotSeq, in[i].snapshotSeq);
-    EXPECT_EQ(out[i].level.side, in[i].level.side);
-    EXPECT_EQ(out[i].level.price, in[i].level.price);
-    EXPECT_EQ(out[i].level.size, in[i].level.size);
-    EXPECT_EQ(out[i].level.orderCount, in[i].level.orderCount);
-    EXPECT_EQ(out[i].header.tsEventNs, in[i].header.tsEventNs);
+    expectSnapshotEq(out[i], in[i]);
+    RecordHeader decoded = out[i].header;
+    EXPECT_EQ(symbols.name(decoded.symbolId), t.symbols.name(in[i].header.symbolId));
+    EXPECT_EQ(venues.name(decoded.venueId), t.venues.name(in[i].header.venueId));
+    decoded.symbolId = in[i].header.symbolId;
+    decoded.venueId = in[i].header.venueId;
+    expectHeaderEq(decoded, in[i].header);
   }
-  // Two rows sharing one snapshotSeq is what makes them one snapshot.
-  EXPECT_EQ(out[0].snapshotSeq, out[1].snapshotSeq);
+  // Two rows sharing one ts_event (the as-of instant) are one snapshot.
+  EXPECT_EQ(out[0].header.tsEventNs, out[1].header.tsEventNs);
+}
+
+// `snapshotRowOf` is the one BookRecord -> book_snapshots mapping, shared by
+// the ingest insert and Arrow: ts_event becomes the as-of instant, the
+// record's own ts_event moves to orderTsNs, and every other field is carried.
+TEST(RoundTripTest, SnapshotRowOfMovesTheOrderTimeAndKeepsTheRest) {
+  Tables t;
+  BookRecord b = bookFixtures(t).front();
+  b.aggressor = Aggressor::Unknown;
+  const std::int64_t asOf = 1'793'059'200'000'000'000LL;
+  const SnapshotRecord r = snapshotRowOf(b, asOf);
+  EXPECT_EQ(r.header.tsEventNs, asOf);
+  EXPECT_EQ(r.orderTsNs, b.header.tsEventNs);
+  EXPECT_EQ(r.header.tsRecvNs, b.header.tsRecvNs);
+  EXPECT_EQ(r.header.providerSeq, b.header.providerSeq);
+  EXPECT_EQ(r.header.sessionId, b.header.sessionId);
+  EXPECT_EQ(r.header.symbolId, b.header.symbolId);
+  EXPECT_EQ(r.header.venueId, b.header.venueId);
+  EXPECT_EQ(r.header.instrumentId, b.header.instrumentId);
+  EXPECT_EQ(r.action, b.action);
+  EXPECT_EQ(r.side, b.side);
+  EXPECT_EQ(r.price, b.price);
+  EXPECT_EQ(r.size, b.size);
+  EXPECT_EQ(r.orderId, b.orderId);
+  EXPECT_EQ(r.priority, b.priority);
+  EXPECT_EQ(r.epoch, b.epoch);
+  EXPECT_EQ(r.flags, b.flags);
 }
 
 // A batch with no rows must still produce the canonical schema and decode to
@@ -885,11 +913,7 @@ TEST(IpcTest, EveryTableSurvivesAnIpcStreamRoundTrip) {
         },
         &decodeBookSnapshots,
         [](const SnapshotRecord& got, const SnapshotRecord& want) {
-          EXPECT_EQ(got.snapshotSeq, want.snapshotSeq);
-          EXPECT_EQ(got.level.side, want.level.side);
-          EXPECT_EQ(got.level.price, want.level.price);
-          EXPECT_EQ(got.level.size, want.level.size);
-          EXPECT_EQ(got.level.orderCount, want.level.orderCount);
+          expectSnapshotEq(got, want);
         });
   }
 }
@@ -1094,11 +1118,45 @@ TEST(CodecRefusalTest, AnOutOfDomainAggressorOrSnapshotSideIsRefused) {
   auto snaps = encodeBookSnapshots(snapshotFixtures(t), t.symbols, t.venues);
   ASSERT_TRUE(snaps.ok()) << snaps.status().ToString();
   {
-    auto bad = withColumnReplaced(**snaps, "side", uint8Column({0, 1, 2}));
+    // Row 2 is an Add: on Side::None it is an order no book can place.
+    auto bad = withColumnReplaced(**snaps, "side", uint8Column({2, 0, 2}));
     std::vector<SnapshotRecord> out;
     const auto st = decodeBookSnapshots(*bad, symbols, venues, out);
-    EXPECT_FALSE(st.ok()) << "side=2 decoded without complaint";
+    EXPECT_FALSE(st.ok()) << "an Add on side=2 decoded without complaint";
     EXPECT_NE(st.ToString().find("side"), std::string::npos) << st.ToString();
+  }
+  {
+    auto bad = withColumnReplaced(**snaps, "side", uint8Column({3, 0, 1}));
+    std::vector<SnapshotRecord> out;
+    const auto st = decodeBookSnapshots(*bad, symbols, venues, out);
+    EXPECT_FALSE(st.ok()) << "side=3 decoded without complaint";
+    EXPECT_NE(st.ToString().find("side"), std::string::npos) << st.ToString();
+  }
+  {
+    // The Clear row on Side::None is the vendor's own shape and is legal.
+    std::vector<SnapshotRecord> out;
+    ASSERT_TRUE(decodeBookSnapshots(**snaps, symbols, venues, out).ok());
+    EXPECT_EQ(out[0].action, BookAction::Clear);
+    EXPECT_EQ(out[0].side, Side::None);
+  }
+}
+
+TEST(CodecRefusalTest, ASnapshotRowThatIsNeitherAClearNorAnAddIsRefused) {
+  // A book is seeded from a snapshot through onReset / onAdd only, so an
+  // Update, Delete, Trade or TickSize row has no meaning there and would be
+  // dropped by the replay; 6 is outside BookAction altogether.
+  Tables t;
+  auto snaps = encodeBookSnapshots(snapshotFixtures(t), t.symbols, t.venues);
+  ASSERT_TRUE(snaps.ok()) << snaps.status().ToString();
+  SymbolTable symbols, venues;
+  for (const int action : {1, 2, 3, 4, 6}) {
+    SCOPED_TRACE("action=" + std::to_string(action));
+    auto bad = withColumnReplaced(**snaps, "action", uint8Column({5, 0, action}));
+    std::vector<SnapshotRecord> out;
+    const auto st = decodeBookSnapshots(*bad, symbols, venues, out);
+    EXPECT_FALSE(st.ok()) << "a snapshot row with action " << action << " decoded";
+    EXPECT_NE(st.ToString().find("action"), std::string::npos) << st.ToString();
+    EXPECT_TRUE(out.empty()) << "a refused batch left rows behind";
   }
 }
 
