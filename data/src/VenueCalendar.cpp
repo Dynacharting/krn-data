@@ -64,6 +64,10 @@ constexpr std::uint32_t kHolidays[] = {
     20260101, 20260119, 20260216, 20260403, 20260525, 20260619,
     20260703,  // Independence Day observed (July 4 is a Saturday)
     20260907, 20261126, 20261225,
+    // 2027 (Juneteenth, Independence Day and Christmas fall on weekends and
+    // are observed on the adjacent weekday)
+    20270101, 20270118, 20270215, 20270326, 20270531, 20270618, 20270705,
+    20270906, 20271125, 20271224,
 };
 
 bool knownYear(std::uint32_t ymd) {
@@ -114,7 +118,7 @@ std::optional<std::string> closedUtcDay(const std::string& dataset, std::uint32_
   const std::int64_t to   = from + kDayNs;
   for (const std::uint32_t local : {prev, ymd}) {
     const auto s = xnasSession(local);
-    (void)s;
+    if (s && s->fromNs < to && s->toNs > from) return std::nullopt;
   }
   const int wd = weekday(d);
   if (wd == 0 || wd == 6) return std::string("weekend");

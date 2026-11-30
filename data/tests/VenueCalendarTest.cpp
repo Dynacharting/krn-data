@@ -81,6 +81,12 @@ TEST(VenueCalendar, AWeekdayIsNeverClosedUnlessItIsAHoliday) {
   // is closed, as are Saturday and Sunday.
   EXPECT_EQ(venue::closedUtcDay(x, 20260403), "holiday 2026-04-03");
   EXPECT_EQ(venue::closedUtcDay(x, 20260404), "weekend");
+  // 2027, where the year boundary 2026-12-31 -> 2027-01-01 is inside the table:
+  // New Year's Day (a Friday, EST) is not a closed UTC day, Thursday's session
+  // runs to 01:00Z; the next Saturday is (Friday was the holiday).
+  EXPECT_FALSE(venue::closedUtcDay(x, 20270101).has_value());
+  EXPECT_EQ(venue::closedUtcDay(x, 20270102), "weekend");
+  EXPECT_EQ(venue::closedUtcDay(x, 20270118), "holiday 2027-01-18");
 }
 
 TEST(VenueCalendar, EveryUnknownIsOpen) {
@@ -88,7 +94,7 @@ TEST(VenueCalendar, EveryUnknownIsOpen) {
   // local date falls outside the table: never closed.
   EXPECT_FALSE(venue::closedUtcDay("GLBX.MDP3", 20261024).has_value());
   EXPECT_FALSE(venue::closedUtcDay("XNAS.ITCH", 20241026).has_value());
-  EXPECT_FALSE(venue::closedUtcDay("XNAS.ITCH", 20270102).has_value());
+  EXPECT_FALSE(venue::closedUtcDay("XNAS.ITCH", 20280101).has_value());
   EXPECT_FALSE(venue::closedUtcDay("XNAS.ITCH", 20250101).has_value());
   EXPECT_FALSE(venue::xnasSession(20240102).has_value());
 }
