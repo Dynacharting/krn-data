@@ -576,7 +576,8 @@ L1-only providers.
 With MBO, replaying an arbitrary window without a seed means replaying **every order event
 from session open** — a full trading day of per-order messages, *per research run*. That is
 the dominant cost of any windowed research, so snapshots are required rather than argued.
-`onSnapshotPerOrder(symbol, orders, snapshotSeq)` already takes the resume seq.
+A persisted snapshot is replayed through `onReset` / `onAdd` (below); it carries no separate
+resume seq, because its rows' own `provider_seq` order them.
 
 A snapshot is materialized state, which brushes against §8.1; the distinction is that it is
 raw book **state**, not an aggregate — `OrderBookManager` is the single implementation of
