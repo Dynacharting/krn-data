@@ -18,7 +18,9 @@ CREATE TABLE statement) and diffs the canonical columns, indexes, engine,
 partition key, sort key and index_granularity. Three differences are expected
 and normalized away, not ignored: the server backticks identifiers, writes
 `DateTime64(9, 'UTC')` with its own spacing, and flattens `Nested(...)` into
-`levels.side Array(UInt8)` and friends.
+one `name.field Array(T)` column per field. (No table in the file uses
+`Nested` since ENC-1663 made `book_snapshots` one row per record; `ddl.py`
+keeps the expansion.)
 
 `--fresh` DROPs the `krn` database first. It exists so the acceptance run can be
 "from scratch, then twice in a row"; it destroys every row in L1 and there is no

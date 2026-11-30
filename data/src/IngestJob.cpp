@@ -309,21 +309,20 @@ std::string renderBookRow(const BookRecord& b, const std::string& symbol,
   return os.str();
 }
 
-// One vendor F_SNAPSHOT record as a krn.book_snapshots row. `asOfNs` is the
-// instant the snapshot is as of and goes in ts_event, the partition key; the
-// record's own ts_event goes in order_ts (kSnapshotRuling). aggressor and
-// depth have no column: a snapshot record is a Clear or an Add, which carry
-// Aggressor::Unknown and depth 0 by construction.
-std::string renderSnapshotRow(const BookRecord& b, std::int64_t asOfNs,
-                              const std::string& symbol, const std::string& venue) {
+// One krn.book_snapshots row, from `snapshotRowOf` (BookRecord.hpp): ts_event
+// is the instant the snapshot is as of, the partition key, and the record's
+// own ts_event is order_ts (kSnapshotRuling). The same SnapshotRecord is what
+// `encodeBookSnapshots` puts in Arrow (ENC-1666).
+std::string renderSnapshotRow(const SnapshotRecord& r, const std::string& symbol,
+                              const std::string& venue) {
   std::ostringstream os;
-  os << asOfNs << '\t' << b.header.tsRecvNs << '\t' << b.header.providerSeq << '\t'
-     << b.header.sessionId << '\t' << ch::tsvEscape(symbol) << '\t'
-     << b.header.instrumentId << '\t' << ch::tsvEscape(venue) << '\t'
-     << b.header.tsEventNs << '\t' << static_cast<unsigned>(b.action) << '\t'
-     << static_cast<unsigned>(b.side) << '\t' << b.price << '\t' << b.size << '\t'
-     << b.orderId << '\t' << b.priority << '\t' << b.epoch << '\t' << b.flags
-     << '\n';
+  os << r.header.tsEventNs << '\t' << r.header.tsRecvNs << '\t'
+     << r.header.providerSeq << '\t' << r.header.sessionId << '\t'
+     << ch::tsvEscape(symbol) << '\t' << r.header.instrumentId << '\t'
+     << ch::tsvEscape(venue) << '\t' << r.orderTsNs << '\t'
+     << static_cast<unsigned>(r.action) << '\t' << static_cast<unsigned>(r.side)
+     << '\t' << r.price << '\t' << r.size << '\t' << r.orderId << '\t'
+     << r.priority << '\t' << r.epoch << '\t' << r.flags << '\n';
   return os.str();
 }
 
@@ -1621,7 +1620,7 @@ arrow::Status loadOne(const ch::Client& client, Staged& st, Report& rep) {
     body += kBookSnapshotsColumns;
     body += ") FORMAT TabSeparated\n";
     for (const std::size_t i : sorder) {
-      body += renderSnapshotRow(st.snapshot[i], st.rep.snapshotAsOfNs,
+      body += renderSnapshotRow(snapshotRowOf(st.snapshot[i], st.rep.snapshotAsOfNs),
                                 st.decoded.symbol, st.decoded.venue);
     }
     const arrow::Status ins = client.exec(body).status();
