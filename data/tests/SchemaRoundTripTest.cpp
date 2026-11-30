@@ -1124,6 +1124,7 @@ TEST(CodecRefusalTest, AnOutOfDomainAggressorOrSnapshotSideIsRefused) {
     const auto st = decodeBookSnapshots(*bad, symbols, venues, out);
     EXPECT_FALSE(st.ok()) << "an Add on side=2 decoded without complaint";
     EXPECT_NE(st.ToString().find("side"), std::string::npos) << st.ToString();
+    EXPECT_TRUE(out.empty()) << "rows 0 and 1 survived the refusal of row 2";
   }
   {
     auto bad = withColumnReplaced(**snaps, "side", uint8Column({3, 0, 1}));
