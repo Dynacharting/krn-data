@@ -667,28 +667,38 @@ arrow::Result<std::shared_ptr<arrow::RecordBatch>> encodeBookSnapshots(
     const SymbolTable& venues, arrow::MemoryPool* pool) {
   pool = poolOr(pool);
   HeaderBuilders hdr(symbols, venues, pool);
-  arrow::UInt64Builder snapshotSeq(pool), size(pool);
-  arrow::UInt8Builder side(pool);
+  arrow::TimestampBuilder orderTs(nanosUtc(), pool);
+  arrow::UInt8Builder action(pool), side(pool);
   arrow::Int64Builder price(pool);
-  arrow::UInt32Builder orderCount(pool);
+  arrow::UInt64Builder size(pool), orderId(pool), priority(pool);
+  arrow::UInt32Builder epoch(pool);
+  arrow::UInt16Builder flags(pool);
 
   for (const auto& r : records) {
     ARROW_RETURN_NOT_OK(hdr.append(r.header));
-    ARROW_RETURN_NOT_OK(snapshotSeq.Append(r.snapshotSeq));
-    ARROW_RETURN_NOT_OK(side.Append(static_cast<std::uint8_t>(r.level.side)));
-    ARROW_RETURN_NOT_OK(price.Append(r.level.price));
-    ARROW_RETURN_NOT_OK(size.Append(r.level.size));
-    ARROW_RETURN_NOT_OK(orderCount.Append(r.level.orderCount));
+    ARROW_RETURN_NOT_OK(orderTs.Append(r.orderTsNs));
+    ARROW_RETURN_NOT_OK(action.Append(static_cast<std::uint8_t>(r.action)));
+    ARROW_RETURN_NOT_OK(side.Append(static_cast<std::uint8_t>(r.side)));
+    ARROW_RETURN_NOT_OK(price.Append(r.price));
+    ARROW_RETURN_NOT_OK(size.Append(r.size));
+    ARROW_RETURN_NOT_OK(orderId.Append(r.orderId));
+    ARROW_RETURN_NOT_OK(priority.Append(r.priority));
+    ARROW_RETURN_NOT_OK(epoch.Append(r.epoch));
+    ARROW_RETURN_NOT_OK(flags.Append(r.flags));
   }
 
   arrow::ArrayVector cols;
   ARROW_RETURN_NOT_OK(hdr.finish(&cols));
   std::shared_ptr<arrow::Array> a;
-  ARROW_RETURN_NOT_OK(snapshotSeq.Finish(&a)); cols.push_back(a);
-  ARROW_RETURN_NOT_OK(side.Finish(&a));        cols.push_back(a);
-  ARROW_RETURN_NOT_OK(price.Finish(&a));       cols.push_back(a);
-  ARROW_RETURN_NOT_OK(size.Finish(&a));        cols.push_back(a);
-  ARROW_RETURN_NOT_OK(orderCount.Finish(&a));  cols.push_back(a);
+  ARROW_RETURN_NOT_OK(orderTs.Finish(&a));  cols.push_back(a);
+  ARROW_RETURN_NOT_OK(action.Finish(&a));   cols.push_back(a);
+  ARROW_RETURN_NOT_OK(side.Finish(&a));     cols.push_back(a);
+  ARROW_RETURN_NOT_OK(price.Finish(&a));    cols.push_back(a);
+  ARROW_RETURN_NOT_OK(size.Finish(&a));     cols.push_back(a);
+  ARROW_RETURN_NOT_OK(orderId.Finish(&a));  cols.push_back(a);
+  ARROW_RETURN_NOT_OK(priority.Finish(&a)); cols.push_back(a);
+  ARROW_RETURN_NOT_OK(epoch.Finish(&a));    cols.push_back(a);
+  ARROW_RETURN_NOT_OK(flags.Finish(&a));    cols.push_back(a);
 
   return arrow::RecordBatch::Make(bookSnapshotsSchema(),
                                   static_cast<std::int64_t>(records.size()),
@@ -834,23 +844,49 @@ arrow::Status decodeBookSnapshots(const arrow::RecordBatch& batch,
   HeaderColumns hdr;
   ARROW_RETURN_NOT_OK(hdr.bind(batch, symbols, venues));
 
-  ARROW_ASSIGN_OR_RAISE(const auto* seq, column<arrow::UInt64Array>(batch, "snapshot_seq"));
+  ARROW_ASSIGN_OR_RAISE(const auto* orderTs,
+                        column<arrow::TimestampArray>(batch, "order_ts"));
+  ARROW_ASSIGN_OR_RAISE(const auto* action, column<arrow::UInt8Array>(batch, "action"));
   ARROW_ASSIGN_OR_RAISE(const auto* side, column<arrow::UInt8Array>(batch, "side"));
   ARROW_ASSIGN_OR_RAISE(const auto* price, column<arrow::Int64Array>(batch, "price"));
   ARROW_ASSIGN_OR_RAISE(const auto* size, column<arrow::UInt64Array>(batch, "size"));
-  ARROW_ASSIGN_OR_RAISE(const auto* count, column<arrow::UInt32Array>(batch, "order_count"));
+  ARROW_ASSIGN_OR_RAISE(const auto* orderId, column<arrow::UInt64Array>(batch, "order_id"));
+  ARROW_ASSIGN_OR_RAISE(const auto* priority, column<arrow::UInt64Array>(batch, "priority"));
+  ARROW_ASSIGN_OR_RAISE(const auto* epoch, column<arrow::UInt32Array>(batch, "epoch"));
+  ARROW_ASSIGN_OR_RAISE(const auto* flags, column<arrow::UInt16Array>(batch, "flags"));
 
   AppendRollback<SnapshotRecord> rollback(out);
   out.reserve(out.size() + static_cast<std::size_t>(batch.num_rows()));
   for (std::int64_t i = 0; i < batch.num_rows(); ++i) {
     SnapshotRecord r;
     ARROW_ASSIGN_OR_RAISE(r.header, hdr.at(i));
-    r.snapshotSeq = seq->Value(i);
-    ARROW_ASSIGN_OR_RAISE(r.level.side,
-                          enumAt<Side>(*side, i, kMaxLevelSideValue, "side"));
-    r.level.price = price->Value(i);
-    r.level.size = size->Value(i);
-    r.level.orderCount = count->Value(i);
+    r.orderTsNs = orderTs->Value(i);
+    ARROW_ASSIGN_OR_RAISE(r.action,
+                          enumAt<BookAction>(*action, i, kMaxBookActionValue,
+                                             "action"));
+    ARROW_ASSIGN_OR_RAISE(r.side,
+                          enumAt<Side>(*side, i, kMaxSideValue, "side"));
+    // A snapshot is a Clear and one Add per resting order (clickhouse.sql,
+    // book_snapshots). Any other action has no meaning when seeding a book,
+    // and an Add with no side is an order no book can place; both would be
+    // dropped or misplaced by the onReset / onAdd replay, so they are refused.
+    if (r.action != BookAction::Clear && r.action != BookAction::Add) {
+      return arrow::Status::Invalid(
+          "krn::data: row ", i, " of book_snapshots has action ",
+          static_cast<unsigned>(r.action),
+          "; a snapshot row is a Clear (5) or an Add (0)");
+    }
+    if (r.action == BookAction::Add && r.side == Side::None) {
+      return arrow::Status::Invalid(
+          "krn::data: row ", i, " of book_snapshots is an Add with side 2 (None); "
+          "a snapshot order must rest on the bid (0) or the ask (1)");
+    }
+    r.price = price->Value(i);
+    r.size = size->Value(i);
+    r.orderId = orderId->Value(i);
+    r.priority = priority->Value(i);
+    r.epoch = epoch->Value(i);
+    r.flags = flags->Value(i);
     out.push_back(r);
   }
   rollback.dismiss();
