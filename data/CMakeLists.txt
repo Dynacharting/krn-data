@@ -62,6 +62,9 @@ add_library(krn_data STATIC
   # ENC-1506: what krn.gaps may be written from (nothing seq-derived today).
   "${CMAKE_CURRENT_SOURCE_DIR}/src/Gaps.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/Gaps.hpp"
+  # ENC-1664: the venue calendar a closed day is recorded complete-and-empty on.
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/VenueCalendar.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/VenueCalendar.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/IngestJob.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/IngestJob.hpp"
 )

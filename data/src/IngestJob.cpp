@@ -6,6 +6,7 @@
 
 #include "krn/data/DatabentoAdapter.hpp"
 #include "krn/data/Gaps.hpp"
+#include "krn/data/VenueCalendar.hpp"
 #include "krn/engine/SymbolTable.hpp"
 
 #include <arrow/util/compression.h>
@@ -341,7 +342,8 @@ arrow::Status writeWindowRow(const ch::Client& client, const std::string& symbol
                              const std::string& kind, std::int64_t fromNs,
                              std::int64_t toNs, std::uint8_t state,
                              std::uint64_t rowsInserted, std::uint32_t sessionId,
-                             const std::string& sourceRef) {
+                             const std::string& sourceRef,
+                             const std::string& source = "databento") {
   std::ostringstream q;
   q << "INSERT INTO krn.ingest_windows (symbol, kind, from_ts, to_ts, state, "
        "rows_inserted, updated_at, completed_at, session_id, source, source_ref) "
@@ -354,7 +356,8 @@ arrow::Status writeWindowRow(const ch::Client& client, const std::string& symbol
     // — the DDL is explicit that it is zero while in flight and that ordering
     // by it is what made the revision-2 engine delete the in-flight row.
     << (state == 1 ? "now64(3)" : "fromUnixTimestamp64Milli(toInt64(0), 'UTC')")
-    << ", " << sessionId << ", 'databento', " << ch::sqlQuote(sourceRef);
+    << ", " << sessionId << ", " << ch::sqlQuote(source) << ", "
+    << ch::sqlQuote(sourceRef);
   return client.exec(q.str()).status();
 }
 
@@ -806,6 +809,7 @@ arrow::Result<DbnJobPlan> planDbnJob(const std::string& dirIn,
   // The day files: `<dataset-slug>-YYYYMMDD.<schema>.dbn.zst`, taken from the
   // MANIFEST so a stray file in the directory is ignored rather than ingested.
   const std::string suffix = ".dbn.zst";
+  std::set<std::uint32_t> fileDays;  // every day the manifest has a file for
   for (const auto& [name, size] : manifest) {
     if (name.size() <= suffix.size() ||
         name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
@@ -836,6 +840,7 @@ arrow::Result<DbnJobPlan> planDbnJob(const std::string& dirIn,
     }
     const auto c = conditions.find(day);
     d.condition = c == conditions.end() ? "" : c->second;
+    fileDays.insert(day);
     if (!onlyDays.empty() &&
         std::find(onlyDays.begin(), onlyDays.end(), day) == onlyDays.end()) {
       continue;
@@ -859,6 +864,33 @@ arrow::Result<DbnJobPlan> planDbnJob(const std::string& dirIn,
   if (plan.days.empty()) return refuse("the manifest lists no .dbn.zst day file.");
   std::sort(plan.days.begin(), plan.days.end(),
             [](const DbnJobDay& a, const DbnJobDay& b) { return a.day < b.day; });
+
+  // ---- ENC-1664: the days the venue was CLOSED ---------------------------
+  //
+  // Every UTC day of [query.start, query.end), asked of the venue calendar.
+  // A missing file is NEVER the evidence: a day with no file that the
+  // calendar calls open stays unrecorded, and reads incomplete (D11). And a
+  // day the calendar calls closed that the vendor DID speak about — a file
+  // in the manifest, or a condition.json entry — is the calendar
+  // contradicted, refused here rather than recorded, because a wrong calendar
+  // claims a trading day empty.
+  for (std::uint64_t mid = csv::midnightUtcNs(csv::yyyymmddUtc(md.start)); mid < md.end;
+       mid += 86400000000000ULL) {
+    const std::uint32_t day = csv::yyyymmddUtc(mid);
+    const auto reason = venue::closedUtcDay(md.dataset, day);
+    if (!reason.has_value()) continue;
+    if (fileDays.count(day) != 0 || conditions.count(day) != 0) {
+      return refuse("the venue calendar says ", md.dataset, " had no session on UTC day ",
+                    day, " (", *reason, "), but the vendor ",
+                    fileDays.count(day) != 0 ? "delivered a file for it"
+                                             : "lists it in condition.json",
+                    ". The calendar is wrong for this day; recording it closed would "
+                    "claim a trading day empty (SPEC D11).");
+    }
+    const auto win = dayWindow(day, md.start, md.end);
+    if (win.second <= win.first) continue;
+    plan.closedDays.push_back(DbnJobClosedDay{day, win.first, win.second, *reason});
+  }
   return plan;
 }
 
@@ -1782,6 +1814,52 @@ arrow::Result<Report> run(const Options& opts) {
       ARROW_RETURN_NOT_OK(stageOne(opts, "", spec, &plan, &day, st));
       if (!opts.noInsert) ARROW_RETURN_NOT_OK(loadOne(client, st, rep));
       rep.kinds.push_back(st.rep);
+    }
+
+    // ---- ENC-1664: closed days, complete-and-empty -----------------------
+    //
+    // After every day file, so a run that fails on a day records no closure
+    // either. One state=1 row per (symbol, closed day) and no state=0 before
+    // it: there is nothing to insert, so nothing is ever in flight, and a
+    // state=0 written in the same millisecond would TIE and win (lowest state,
+    // IngestWindows.hpp), reading the closure as in flight. Each closure is a
+    // whole UTC day (∩ the query), so a later DROP PARTITION of a trading day
+    // never touches it, and a re-run appends a newer identical claim.
+    //
+    // The one count that may speak (docs §8.8): rows ALREADY in the table over
+    // a closed day refute the calendar, so the claim is refused, not written.
+    for (const auto& c : plan.closedDays) {
+      for (const auto& symbol : plan.md.symbols) {
+        std::string line = symbol + "/" + spec.kind + " " + formatWindow(c.fromNs, c.toNs) +
+                           " closed (" + c.reason + ")";
+        if (opts.noInsert) {
+          rep.closedWindows.push_back(line + " -> not written (--no-insert)");
+          continue;
+        }
+        ARROW_ASSIGN_OR_RAISE(const auto n,
+                              rowCount(client, spec.table, symbol, c.fromNs, c.toNs));
+        if (n != 0) {
+          // A closure an earlier run recorded over this day must not keep
+          // standing once rows refute it: state=3 before refusing.
+          ARROW_RETURN_NOT_OK(writeWindowRow(
+              client, symbol, spec.kind, c.fromNs, c.toNs, /*state=*/3,
+              /*rowsInserted=*/0, /*sessionId=*/0,
+              "venue-calendar closure refuted by rows; job " + plan.md.jobId,
+              "venue-calendar"));
+          return asFinding(arrow::Status::Invalid(
+              "the venue calendar says ", plan.md.dataset, " had no session on UTC day ",
+              c.day, " (", c.reason, "), but krn.", spec.table, " holds ", n,
+              " row(s) for ", symbol,
+              " in it. The closure was NOT recorded, and any earlier closure of that "
+              "day was invalidated (state=3): rows refute it (SPEC D11)."));
+        }
+        ARROW_RETURN_NOT_OK(writeWindowRow(
+            client, symbol, spec.kind, c.fromNs, c.toNs, /*state=*/1,
+            /*rowsInserted=*/0, /*sessionId=*/0,
+            plan.md.dataset + " closed (" + c.reason + "); job " + plan.md.jobId,
+            "venue-calendar"));
+        rep.closedWindows.push_back(line + " -> state=1, rows_inserted=0");
+      }
     }
     return rep;
   }
