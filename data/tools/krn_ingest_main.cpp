@@ -95,6 +95,7 @@ struct Args {
   std::vector<std::uint32_t> days;
   // `complete` (ENC-1664)
   std::string kind;
+  bool symbolSet = false;  // `complete` has no default symbol
   std::uint32_t fromDay = 0;
   std::uint32_t toDay   = 0;
 };
@@ -161,6 +162,7 @@ bool parseArgs(int argc, char** argv, Args& a) {
       a.dataRootSet = true;
     } else if (f == "--symbol") {
       a.symbol = next("--symbol");
+      a.symbolSet = true;
     } else if (f == "--session-id") {
       // 1.. : 0 is reserved as "derive from the retained file", and accepting
       // it here would make an explicit --session-id 0 indistinguishable from
@@ -179,10 +181,17 @@ bool parseArgs(int argc, char** argv, Args& a) {
       a.days.push_back(static_cast<std::uint32_t>(num("--day", 19700101u, 29991231u)));
     } else if (f == "--kind") {
       a.kind = next("--kind");
-    } else if (f == "--from") {
-      a.fromDay = static_cast<std::uint32_t>(num("--from", 19700101u, 29991231u));
-    } else if (f == "--to") {
-      a.toDay = static_cast<std::uint32_t>(num("--to", 19700101u, 29991231u));
+    } else if (f == "--from" || f == "--to") {
+      // A real calendar date, and before 2262-04-11 where the nanosecond
+      // clock overflows int64.
+      const auto d = static_cast<std::uint32_t>(num(f.c_str(), 19700101u, 22620410u));
+      const unsigned mo = (d / 100) % 100, dd = d % 100;
+      if (mo < 1 || mo > 12 || dd < 1 ||
+          krn::data::csv::yyyymmddUtc(krn::data::csv::midnightUtcNs(d)) != d) {
+        std::cerr << "krn_ingest: " << f << " " << d << " is not a calendar date\n";
+        std::exit(kCouldNotRun);
+      }
+      (f == "--from" ? a.fromDay : a.toDay) = d;
     } else if (f == "--no-insert") {
       a.noInsert = true;
     } else if (f == "--force-reencode") {
@@ -208,8 +217,14 @@ bool parseArgs(int argc, char** argv, Args& a) {
   }
   const bool completeFlags = !a.kind.empty() || a.fromDay != 0 || a.toDay != 0;
   if (a.command == "complete") {
-    if (a.kind.empty() || a.fromDay == 0 || a.toDay == 0) {
-      std::cerr << "krn_ingest: complete needs --kind, --from and --to\n";
+    if (!a.symbolSet || a.kind.empty() || a.fromDay == 0 || a.toDay == 0) {
+      std::cerr << "krn_ingest: complete needs --symbol, --kind, --from and --to\n";
+      std::exit(kCouldNotRun);
+    }
+    // An unknown kind finds no rows and would read NOT COMPLETE (exit 1, a
+    // finding) when the question was never asked: could-not-run instead.
+    if (a.kind != "trades" && a.kind != "book_events" && a.kind != "book_snapshots") {
+      std::cerr << "krn_ingest: --kind must be trades, book_events or book_snapshots\n";
       std::exit(kCouldNotRun);
     }
   } else if (completeFlags) {

@@ -48,7 +48,7 @@ namespace krn::data::venue {
 // The years whose full-day holidays are tabulated. Outside them nothing is
 // closed (see above).
 inline constexpr int kFirstHolidayYear = 2025;
-inline constexpr int kLastHolidayYear  = 2026;
+inline constexpr int kLastHolidayYear  = 2027;
 
 // Why a UTC day is closed, or nullopt when the venue had a session touching
 // it (or the calendar cannot say). `dataset` is the vendor dataset id, e.g.
