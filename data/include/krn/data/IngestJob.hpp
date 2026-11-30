@@ -117,11 +117,25 @@ struct DbnJobDay {
   std::int64_t  toNs   = 0;
 };
 
+// A UTC day of the query the venue had no session on (ENC-1664). It has no
+// file, and is recorded in krn.ingest_windows complete-and-empty, with
+// `source = 'venue-calendar'`, on the evidence of `venue::closedUtcDay` —
+// never because its file is missing. VenueCalendar.hpp has the rule.
+struct DbnJobClosedDay {
+  std::uint32_t day = 0;
+  std::int64_t  fromNs = 0;  // that UTC day ∩ [query.start, query.end)
+  std::int64_t  toNs   = 0;
+  std::string   reason;      // "weekend", "holiday 2026-11-26"
+};
+
 struct DbnJobPlan {
   csv::PullMetadata md;
   std::string kind;       // 'trades' | 'book_events'
   std::string dbnSchema;  // 'trades' | 'mbo'
   std::vector<DbnJobDay> days;
+  // Every closed UTC day in [query.start, query.end), whatever `--day` asked
+  // for: a closure depends on no file, so it is recorded on every run.
+  std::vector<DbnJobClosedDay> closedDays;
 };
 
 // Reads and checks the job directory without decoding anything. Every refusal
@@ -129,7 +143,10 @@ struct DbnJobPlan {
 // `compression != zstd`, `split_duration != day`, a schema this job has no
 // table for, a day file whose schema segment is not `query.schema`, a manifest
 // for another job_id or disagreeing on a file's size, a day outside the query,
-// or a requested day with no file.
+// or a requested day with no file. And (ENC-1664) the venue calendar
+// contradicted by the vendor: a day the calendar calls closed that has a file
+// in the manifest or an entry in condition.json. That is the calendar being
+// wrong, and a wrong calendar would record a trading day empty.
 arrow::Result<DbnJobPlan> planDbnJob(const std::string& dir,
                                      const std::vector<std::uint32_t>& onlyDays);
 
@@ -231,6 +248,9 @@ struct Report {
   std::size_t symbologyRows = 0;
   std::vector<std::string> partitionsDropped;
   std::vector<std::string> invalidationRows;  // state=3 rows written
+  // ENC-1664: the closed days of a DBN job, one line each, and whether each
+  // was written (`--no-insert` plans them and writes nothing).
+  std::vector<std::string> closedWindows;
 
   // THE RULING ON `session_id` REUSE, assigned to this ticket from ENC-1480.
   // Held as text so the tool prints it and the ticket comment and SPEC §5 copy

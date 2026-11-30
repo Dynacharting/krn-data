@@ -6,6 +6,7 @@
 
 #include "krn/data/DatabentoAdapter.hpp"
 #include "krn/data/Gaps.hpp"
+#include "krn/data/VenueCalendar.hpp"
 #include "krn/engine/SymbolTable.hpp"
 
 #include <arrow/util/compression.h>
@@ -806,6 +807,7 @@ arrow::Result<DbnJobPlan> planDbnJob(const std::string& dirIn,
   // The day files: `<dataset-slug>-YYYYMMDD.<schema>.dbn.zst`, taken from the
   // MANIFEST so a stray file in the directory is ignored rather than ingested.
   const std::string suffix = ".dbn.zst";
+  std::set<std::uint32_t> fileDays;  // every day the manifest has a file for
   for (const auto& [name, size] : manifest) {
     if (name.size() <= suffix.size() ||
         name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
@@ -836,6 +838,7 @@ arrow::Result<DbnJobPlan> planDbnJob(const std::string& dirIn,
     }
     const auto c = conditions.find(day);
     d.condition = c == conditions.end() ? "" : c->second;
+    fileDays.insert(day);
     if (!onlyDays.empty() &&
         std::find(onlyDays.begin(), onlyDays.end(), day) == onlyDays.end()) {
       continue;
