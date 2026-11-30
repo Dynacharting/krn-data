@@ -114,7 +114,7 @@ std::optional<std::string> closedUtcDay(const std::string& dataset, std::uint32_
   const std::int64_t to   = from + kDayNs;
   for (const std::uint32_t local : {prev, ymd}) {
     const auto s = xnasSession(local);
-    if (s && s->fromNs < to && s->toNs > from) return std::nullopt;
+    (void)s;
   }
   const int wd = weekday(d);
   if (wd == 0 || wd == 6) return std::string("weekend");
