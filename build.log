@@ -1,0 +1,205 @@
+[  0%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_binary.cc.o
+[  0%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_base.cc.o
+[  1%] Creating directories for 'xsimd_ep'
+[  2%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_decimal.cc.o
+[  3%] Building C object _deps/lz4-build/CMakeFiles/lz4_static.dir/__/__/lib/lz4frame.c.o
+[  3%] Building C object _deps/lz4-build/CMakeFiles/lz4_static.dir/__/__/lib/lz4file.c.o
+[  4%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/base64.cpp.o
+[  5%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_memory_pool.dir/memory_pool.cc.o
+[  5%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/BuiltinFunctions.cpp.o
+[  6%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/Dispatcher.cpp.o
+[  7%] Building C object _deps/lz4-build/CMakeFiles/lz4_static.dir/__/__/lib/lz4.c.o
+[  8%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/AtomicStore.cpp.o
+[  8%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_ipc.dir/ipc/dictionary.cc.o
+[  8%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/buffered.cc.o
+[  8%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_dict.cc.o
+[  8%] Building CXX object _deps/googletest-build/googletest/CMakeFiles/gtest.dir/src/gtest-all.cc.o
+[  8%] Performing download step (download, verify and extract) for 'xsimd_ep'
+[  8%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/datetime.cpp.o
+[  8%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/bignum-dtoa.cc.o
+-- xsimd_ep download command succeeded.  See also /home/ndrandal/encultured-workspace/trees/gma-v3-data-layer-l1-clickhouse-gma-as-t/ENC-1666-krn-data/build/src/xsimd_ep-stamp/xsimd_ep-download-*.log
+[  9%] No update step for 'xsimd_ep'
+[  9%] Building C object _deps/lz4-build/CMakeFiles/lz4_static.dir/__/__/lib/lz4hc.c.o
+[  9%] No patch step for 'xsimd_ep'
+[  9%] Building C object _deps/lz4-build/CMakeFiles/lz4_static.dir/__/__/lib/xxhash.c.o
+[ 10%] Performing configure step for 'xsimd_ep'
+[ 10%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_nested.cc.o
+[ 11%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_ipc.dir/ipc/feather.cc.o
+[ 12%] Linking C static library liblz4.a
+[ 12%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_ipc.dir/ipc/message.cc.o
+[ 12%] Built target lz4_static
+[ 13%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/caching.cc.o
+[ 14%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/bignum.cc.o
+[ 14%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/cached-powers.cc.o
+-- xsimd_ep configure command succeeded.  See also /home/ndrandal/encultured-workspace/trees/gma-v3-data-layer-l1-clickhouse-gma-as-t/ENC-1666-krn-data/build/src/xsimd_ep-stamp/xsimd_ep-configure-*.log
+[ 14%] Performing build step for 'xsimd_ep'
+[ 14%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/compressed.cc.o
+[ 14%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_ipc.dir/ipc/metadata_internal.cc.o
+-- xsimd_ep build command succeeded.  See also /home/ndrandal/encultured-workspace/trees/gma-v3-data-layer-l1-clickhouse-gma-as-t/ENC-1666-krn-data/build/src/xsimd_ep-stamp/xsimd_ep-build-*.log
+[ 15%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_ipc.dir/ipc/options.cc.o
+[ 15%] Performing install step for 'xsimd_ep'
+[ 15%] Built target arrow_memory_pool
+[ 15%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_ipc.dir/ipc/reader.cc.o
+-- xsimd_ep install command succeeded.  See also /home/ndrandal/encultured-workspace/trees/gma-v3-data-layer-l1-clickhouse-gma-as-t/ENC-1666-krn-data/build/src/xsimd_ep-stamp/xsimd_ep-install-*.log
+[ 15%] Completed 'xsimd_ep'
+[ 15%] Built target xsimd_ep
+[ 15%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/double-to-string.cc.o
+[ 15%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/DispatcherRecord.cpp.o
+[ 15%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/file.cc.o
+[ 15%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/Expr.cpp.o
+[ 16%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/fast-dtoa.cc.o
+[ 16%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/fixed-dtoa.cc.o
+[ 17%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/string-to-double.cc.o
+[ 17%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/strtod.cc.o
+[ 17%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/musl/strptime.c.o
+[ 18%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_primitive.cc.o
+[ 18%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_run_end.cc.o
+[ 19%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriCommon.c.o
+[ 19%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/builder_adaptive.cc.o
+[ 19%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriCompare.c.o
+[ 20%] Bundling /home/ndrandal/encultured-workspace/trees/gma-v3-data-layer-l1-clickhouse-gma-as-t/ENC-1666-krn-data/build/_deps/arrow-build/debug/libarrow_bundled_dependencies.a
+[ 20%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriEscape.c.o
+[ 20%] Built target arrow_bundled_dependencies_merge
+[ 20%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_ipc.dir/ipc/writer.cc.o
+[ 21%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/builder_base.cc.o
+[ 22%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriFile.c.o
+[ 22%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriIp4.c.o
+[ 22%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriIp4Base.c.o
+[ 23%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriMemory.c.o
+[ 23%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriNormalize.c.o
+[ 23%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriNormalizeBase.c.o
+[ 24%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriParse.c.o
+[ 25%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/FunctionMap.cpp.o
+[ 26%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/hdfs.cc.o
+[ 26%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriParseBase.c.o
+[ 27%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriQuery.c.o
+[ 27%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/hdfs_internal.cc.o
+[ 27%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriRecompose.c.o
+[ 27%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriResolve.c.o
+[ 27%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/align_util.cc.o
+[ 27%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/api_aggregate.cc.o
+[ 27%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/builder_binary.cc.o
+[ 28%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriShorten.c.o
+[ 28%] Built target arrow_vendored
+[ 29%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/api_scalar.cc.o
+[ 30%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/async_util.cc.o
+[ 30%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/interfaces.cc.o
+[ 30%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/JsonValidator.cpp.o
+[ 30%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/RequestRegistry.cpp.o
+[ 31%] Linking CXX static library ../../../lib/libgtest.a
+[ 31%] Built target gtest
+[ 32%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/TreeBuilder.cpp.o
+[ 33%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/memory.cc.o
+[ 33%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/api_vector.cc.o
+[ 33%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/atfork_internal.cc.o
+[ 33%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/builder_decimal.cc.o
+[ 33%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/basic_decimal.cc.o
+[ 33%] Building CXX object _deps/googletest-build/googlemock/CMakeFiles/gmock.dir/src/gmock-all.cc.o
+[ 33%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/cast.cc.o
+[ 33%] Building CXX object _deps/googletest-build/googletest/CMakeFiles/gtest_main.dir/src/gtest_main.cc.o
+[ 34%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/exec.cc.o
+[ 34%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/expression.cc.o
+[ 34%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/slow.cc.o
+[ 35%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/builder_dict.cc.o
+[ 35%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/builder_run_end.cc.o
+[ 36%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bit_block_counter.cc.o
+[ 37%] Linking CXX static library ../../../lib/libgtest_main.a
+[ 37%] Built target gtest_main
+[ 38%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/builder_nested.cc.o
+[ 38%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/builder_primitive.cc.o
+[ 38%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/data/SymbolTable.cpp.o
+[ 38%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bit_run_reader.cc.o
+[ 38%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/function.cc.o
+[ 39%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/stdio.cc.o
+[ 39%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bit_util.cc.o
+[ 39%] Linking CXX static library ../../../lib/libgmock.a
+[ 39%] Built target gmock
+[ 40%] Building CXX object _deps/googletest-build/googlemock/CMakeFiles/gmock_main.dir/src/gmock_main.cc.o
+[ 40%] Built target arrow_ipc
+[ 41%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bitmap.cc.o
+[ 42%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/function_internal.cc.o
+[ 42%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernel.cc.o
+[ 42%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/ordering.cc.o
+[ 43%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/registry.cc.o
+[ 43%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/transform.cc.o
+[ 43%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/chunked_internal.cc.o
+[ 43%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/engine/IEventComputer.cpp.o
+[ 44%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/forum/ConnectorsClient.cpp.o
+[ 44%] Linking CXX static library ../../../lib/libgmock_main.a
+[ 44%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bitmap_builders.cc.o
+[ 44%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/codegen_internal.cc.o
+[ 44%] Built target gmock_main
+[ 44%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/builder_union.cc.o
+[ 45%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/concatenate.cc.o
+[ 45%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/data.cc.o
+[ 45%] Built target arrow_io
+[ 46%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bitmap_ops.cc.o
+[ 46%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bpacking.cc.o
+[ 46%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bpacking_scalar.cc.o
+[ 47%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_boolean.cc.o
+[ 47%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/diff.cc.o
+[ 47%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Aggregate.cpp.o
+[ 48%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bpacking_simd_default.cc.o
+[ 49%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/statistics.cc.o
+[ 49%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/util.cc.o
+[ 50%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/AtomicAccessor.cpp.o
+[ 50%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/BucketTime.cpp.o
+[ 50%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Expr.cpp.o
+[ 50%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/byte_size.cc.o
+[ 50%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/byte_stream_split_internal.cc.o
+[ 51%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/cancel.cc.o
+[ 51%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/compression.cc.o
+[ 51%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/validate.cc.o
+[ 52%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Field.cpp.o
+[ 52%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_dictionary.cc.o
+[ 53%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_extension.cc.o
+[ 53%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Filter.cpp.o
+[ 53%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/counting_semaphore.cc.o
+[ 53%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_internal.cc.o
+[ 53%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_nested.cc.o
+[ 53%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/GroupSplit.cpp.o
+[ 54%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_numeric.cc.o
+[ 55%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Interval.cpp.o
+[ 56%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/cpu_info.cc.o
+[ 56%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/crc32.cc.o
+[ 57%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/debug.cc.o
+[ 57%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Listener.cpp.o
+[ 57%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Pack.cpp.o
+[ 57%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/decimal.cc.o
+[ 57%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/delimiting.cc.o
+[ 58%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Responder.cpp.o
+[ 58%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Switch.cpp.o
+[ 58%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_string.cc.o
+[ 58%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_temporal.cc.o
+[ 59%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Tee.cpp.o
+[ 60%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/temporal_internal.cc.o
+[ 61%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/dict_util.cc.o
+[ 61%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/fixed_width_internal.cc.o
+[ 61%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/float16.cc.o
+[ 62%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/formatting.cc.o
+[ 62%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/future.cc.o
+[ 62%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/fuzz_internal.cc.o
+[ 63%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/hashing.cc.o
+[ 63%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_hash.cc.o
+[ 63%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_selection.cc.o
+[ 63%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/TumblingWindow.cpp.o
+[ 63%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/VectorReducer.cpp.o
+[ 64%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Worker.cpp.o
+[ 64%] Built target arrow_array
+[ 64%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/int_util.cc.o
+[ 64%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/rt/Strand.cpp.o
+[ 65%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_selection_filter_internal.cc.o
+[ 65%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_selection_internal.cc.o
+[ 66%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_selection_take_internal.cc.o
+[ 66%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_swizzle.cc.o
+[ 66%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/rt/ThreadPool.cpp.o
+[ 67%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/server/ClientSession.cpp.o
+[ 67%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/server/WebSocketServer.cpp.o
+[ 67%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/util/Config.cpp.o
+[ 68%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/util/Logger.cpp.o
+[ 69%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/io_util.cc.o
+[ 69%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/util/Metrics.cpp.o
+[ 69%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/ws/ClientConnection.cpp.o
+[ 69%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/list_util.cc.o
+[ 70%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/ws/WSResponder.cpp.o
+[ 70%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/logger.cc.o
