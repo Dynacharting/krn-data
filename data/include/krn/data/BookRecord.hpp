@@ -77,29 +77,58 @@ struct BookRecord {
   std::uint16_t flags    = 0;
 };
 
-// One level of a book snapshot. Snapshots are persisted on a cadence so a
-// replay of an arbitrary window can seek instead of rebuilding from session
-// open — with MBO, the alternative is replaying every order event from the
-// open, per research run (docs/data-layer.md §8.5). A level is always on one
-// side, so the codec refuses `Side::None` here (Schema.cpp, kMaxLevelSideValue);
-// nothing produces snapshots yet, and this default is left as it was.
-struct SnapshotLevel {
-  Side          side       = Side::Bid;
-  std::int64_t  price      = kNoPrice;
-  std::uint64_t size       = 0;
-  std::uint32_t orderCount = 0;
-};
-
-// NOTE: no longer matches the L1 `krn.book_snapshots` table, which is one row per order since ENC-1663.
-// One ROW of `book_snapshots`: a level, plus the header, plus the resume seq
-// the snapshot was taken at (`onSnapshotPerOrder`'s snapshotSeq). A snapshot is
-// many rows sharing one snapshotSeq; the level alone is not addressable, which
-// is why the row type exists rather than persisting bare SnapshotLevels.
+// One ROW of the L1 `krn.book_snapshots` table (data/schema/clickhouse.sql,
+// docs/data-layer.md §8.5): one record of a per-order book snapshot, i.e. the
+// `book_events` fields a Clear or an Add carries, plus `orderTsNs` (ENC-1666).
+// A snapshot is a Clear followed by one Add per resting order, all sharing one
+// `header.tsEventNs`; seeding a book is replaying them through onReset / onAdd
+// in (ts_event, provider_seq) order.
+//
+// `header.tsEventNs` IS THE INSTANT THE SNAPSHOT IS AS OF, not the order's own
+// time — it is the partition and sort key, so a day's snapshot sits in the day
+// it seeds. The order's own ts_event is `orderTsNs`. `snapshotRowOf` below is
+// the one place a decoded BookRecord becomes this row.
+//
+// No `aggressor` and no `depth`: a Clear or an Add carries Aggressor::Unknown
+// and depth 0 by construction, and the table has neither column. The codec
+// refuses any action other than Clear or Add, and an Add on `Side::None`,
+// which no book could place (Schema.cpp).
+//
+// Before ENC-1666 this was one aggregated LEVEL plus a `snapshotSeq`, the
+// shape of the table's revision 1; ENC-1663 replaced the table, because a
+// level total carries no order_id and cannot seed an MBO book.
 struct SnapshotRecord {
   RecordHeader  header;
-  std::uint64_t snapshotSeq = 0;
-  SnapshotLevel level;
+  std::int64_t  orderTsNs = 0;    // the order's own ts_event (the Clear's, on the Clear)
+  BookAction    action    = BookAction::Add;
+  Side          side      = Side::None;
+  std::int64_t  price    = kNoPrice;
+  std::uint64_t size     = 0;
+  std::uint64_t orderId  = 0;
+  std::uint64_t priority = 0;     // Order::priority, as on book_events
+  std::uint32_t epoch    = 0;
+  std::uint16_t flags    = 0;
 };
+
+// A vendor F_SNAPSHOT book record as a `book_snapshots` row, as of `asOfNs`.
+// Used by the ingest job's insert (IngestJob.cpp) and by anything that turns
+// a decoded snapshot into Arrow, so the two cannot disagree about which field
+// goes where.
+inline SnapshotRecord snapshotRowOf(const BookRecord& b, std::int64_t asOfNs) {
+  SnapshotRecord r;
+  r.header           = b.header;
+  r.header.tsEventNs = asOfNs;
+  r.orderTsNs        = b.header.tsEventNs;
+  r.action           = b.action;
+  r.side             = b.side;
+  r.price            = b.price;
+  r.size             = b.size;
+  r.orderId          = b.orderId;
+  r.priority         = b.priority;
+  r.epoch            = b.epoch;
+  r.flags            = b.flags;
+  return r;
+}
 
 // Layout and enumerator values are part of the L1 contract (Schema.cpp casts
 // them; clickhouse.sql stores them). Pinned as measured before the move.
@@ -132,19 +161,16 @@ static_assert(sizeof(BookRecord::price) == 8 && sizeof(BookRecord::size) == 8 &&
               sizeof(BookRecord::depth) == 2 && sizeof(BookRecord::epoch) == 4 &&
               sizeof(BookRecord::flags) == 2);
 
-static_assert(sizeof(SnapshotLevel) == 32 && alignof(SnapshotLevel) == 8);
-static_assert(offsetof(SnapshotLevel, side) == 0 &&
-              offsetof(SnapshotLevel, price) == 8 &&
-              offsetof(SnapshotLevel, size) == 16 &&
-              offsetof(SnapshotLevel, orderCount) == 24);
-
-static_assert(sizeof(SnapshotLevel::price) == 8 &&
-              sizeof(SnapshotLevel::size) == 8 &&
-              sizeof(SnapshotLevel::orderCount) == 4);
-
-static_assert(sizeof(SnapshotRecord) == 80 && alignof(SnapshotRecord) == 8);
+static_assert(sizeof(SnapshotRecord) == 96 && alignof(SnapshotRecord) == 8);
 static_assert(offsetof(SnapshotRecord, header) == 0 &&
-              offsetof(SnapshotRecord, snapshotSeq) == 40 &&
-              offsetof(SnapshotRecord, level) == 48);
+              offsetof(SnapshotRecord, orderTsNs) == 40 &&
+              offsetof(SnapshotRecord, action) == 48 &&
+              offsetof(SnapshotRecord, side) == 49 &&
+              offsetof(SnapshotRecord, price) == 56 &&
+              offsetof(SnapshotRecord, size) == 64 &&
+              offsetof(SnapshotRecord, orderId) == 72 &&
+              offsetof(SnapshotRecord, priority) == 80 &&
+              offsetof(SnapshotRecord, epoch) == 88 &&
+              offsetof(SnapshotRecord, flags) == 92);
 
 } // namespace krn::data

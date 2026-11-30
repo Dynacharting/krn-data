@@ -189,32 +189,61 @@ std::vector<BookRecord> bookFixtures(const Tables& t) {
   return {a, b, c};
 }
 
+// One snapshot (the Clear, then a bid Add) as of headerA's instant, and an ask
+// Add of another symbol's snapshot. The shape of the vendor's start-of-day
+// block (ENC-1663): every row of one snapshot shares ts_event, the as-of
+// instant, and carries the order's own time in orderTsNs.
 std::vector<SnapshotRecord> snapshotFixtures(const Tables& t) {
   SnapshotRecord a;
   a.header = headerA(t);
-  a.snapshotSeq = 777'000'111ULL;
-  a.level.side = Side::Bid;
-  a.level.price = 190'120'000'000LL;
-  a.level.size = 2'500;
-  a.level.orderCount = 9;
+  a.orderTsNs = 1'728'800'000'000'000'001LL;
+  a.action = BookAction::Clear;
+  a.side = Side::None;
+  a.price = kNoPrice;
+  a.size = 0;
+  a.orderId = 0;
+  a.priority = 42'000'000'001ULL;
+  a.epoch = 3;
+  a.flags = 0x28;   // F_SNAPSHOT | F_BAD_TS_RECV, as the vendor block carries
 
   SnapshotRecord b;
   b.header = headerA(t);
-  b.snapshotSeq = 777'000'111ULL;  // same snapshot, second level
-  b.level.side = Side::Ask;
-  b.level.price = 190'130'000'000LL;
-  b.level.size = 1'800;
-  b.level.orderCount = 4;
+  b.header.providerSeq = 42'000'000'002ULL;  // same snapshot, after the Clear
+  b.orderTsNs = 1'728'850'000'000'000'777LL;
+  b.action = BookAction::Add;
+  b.side = Side::Bid;
+  b.price = 190'120'000'000LL;
+  b.size = 2'500;
+  b.orderId = 18'446'744'073'709'551'615ULL;  // UINT64_MAX
+  b.priority = 42'000'000'002ULL;
+  b.epoch = 3;
+  b.flags = 0x28;
 
   SnapshotRecord c;
   c.header = headerB(t);
-  c.snapshotSeq = 0;
-  c.level.side = Side::Ask;
-  c.level.price = kNoPrice;
-  c.level.size = 0;
-  c.level.orderCount = 0;
+  c.orderTsNs = -2'000'000'000LL;   // pre-epoch is legal
+  c.action = BookAction::Add;
+  c.side = Side::Ask;
+  c.price = -2'500'000'000LL;
+  c.size = 1;
+  c.orderId = 9'001;
+  c.priority = 1;
+  c.epoch = 4'294'967'295U;         // UINT32_MAX
+  c.flags = 0xFFFF;
 
   return {a, b, c};
+}
+
+void expectSnapshotEq(const SnapshotRecord& got, const SnapshotRecord& want) {
+  EXPECT_EQ(got.orderTsNs, want.orderTsNs);
+  EXPECT_EQ(got.action, want.action);
+  EXPECT_EQ(got.side, want.side);
+  EXPECT_EQ(got.price, want.price);
+  EXPECT_EQ(got.size, want.size);
+  EXPECT_EQ(got.orderId, want.orderId);
+  EXPECT_EQ(got.priority, want.priority);
+  EXPECT_EQ(got.epoch, want.epoch);
+  EXPECT_EQ(got.flags, want.flags);
 }
 
 // --- batch surgery ---------------------------------------------------------
@@ -415,12 +444,30 @@ TEST(RoundTripTest, AllFixtureFieldsDifferFromDefault) {
   EXPECT_NE(book.epoch, bdflt.epoch);
   EXPECT_NE(book.flags, bdflt.flags);
 
-  const SnapshotRecord snap = snapshotFixtures(t).front();
+  // Every SnapshotRecord field differs from its default on at least one
+  // fixture row, and both legal actions and both placeable sides appear.
+  const auto snaps = snapshotFixtures(t);
   const SnapshotRecord sdflt;
-  EXPECT_NE(snap.snapshotSeq, sdflt.snapshotSeq);
-  EXPECT_NE(snap.level.price, sdflt.level.price);
-  EXPECT_NE(snap.level.size, sdflt.level.size);
-  EXPECT_NE(snap.level.orderCount, sdflt.level.orderCount);
+  const auto someSnap = [&](auto pred) {
+    return std::any_of(snaps.begin(), snaps.end(), pred);
+  };
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.orderTsNs != sdflt.orderTsNs; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.action != sdflt.action; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.side != sdflt.side; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.price != sdflt.price; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.size != sdflt.size; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.orderId != sdflt.orderId; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.priority != sdflt.priority; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.epoch != sdflt.epoch; }));
+  EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.flags != sdflt.flags; }));
+  for (const BookAction want : {BookAction::Clear, BookAction::Add}) {
+    EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.action == want; }))
+        << "no snapshot fixture carries action " << static_cast<int>(want);
+  }
+  for (const Side want : {Side::Bid, Side::Ask, Side::None}) {
+    EXPECT_TRUE(someSnap([&](const SnapshotRecord& r) { return r.side == want; }))
+        << "no snapshot fixture carries side " << static_cast<int>(want);
+  }
 
   const RecordHeader hdr = headerA(t);
   const RecordHeader hdflt;
@@ -568,15 +615,43 @@ TEST(RoundTripTest, BookSnapshots) {
   ASSERT_EQ(out.size(), in.size());
   for (std::size_t i = 0; i < in.size(); ++i) {
     SCOPED_TRACE("row " + std::to_string(i));
-    EXPECT_EQ(out[i].snapshotSeq, in[i].snapshotSeq);
-    EXPECT_EQ(out[i].level.side, in[i].level.side);
-    EXPECT_EQ(out[i].level.price, in[i].level.price);
-    EXPECT_EQ(out[i].level.size, in[i].level.size);
-    EXPECT_EQ(out[i].level.orderCount, in[i].level.orderCount);
-    EXPECT_EQ(out[i].header.tsEventNs, in[i].header.tsEventNs);
+    expectSnapshotEq(out[i], in[i]);
+    RecordHeader decoded = out[i].header;
+    EXPECT_EQ(symbols.name(decoded.symbolId), t.symbols.name(in[i].header.symbolId));
+    EXPECT_EQ(venues.name(decoded.venueId), t.venues.name(in[i].header.venueId));
+    decoded.symbolId = in[i].header.symbolId;
+    decoded.venueId = in[i].header.venueId;
+    expectHeaderEq(decoded, in[i].header);
   }
-  // Two rows sharing one snapshotSeq is what makes them one snapshot.
-  EXPECT_EQ(out[0].snapshotSeq, out[1].snapshotSeq);
+  // Two rows sharing one ts_event (the as-of instant) are one snapshot.
+  EXPECT_EQ(out[0].header.tsEventNs, out[1].header.tsEventNs);
+}
+
+// `snapshotRowOf` is the one BookRecord -> book_snapshots mapping, shared by
+// the ingest insert and Arrow: ts_event becomes the as-of instant, the
+// record's own ts_event moves to orderTsNs, and every other field is carried.
+TEST(RoundTripTest, SnapshotRowOfMovesTheOrderTimeAndKeepsTheRest) {
+  Tables t;
+  BookRecord b = bookFixtures(t).front();
+  b.aggressor = Aggressor::Unknown;
+  const std::int64_t asOf = 1'793'059'200'000'000'000LL;
+  const SnapshotRecord r = snapshotRowOf(b, asOf);
+  EXPECT_EQ(r.header.tsEventNs, asOf);
+  EXPECT_EQ(r.orderTsNs, b.header.tsEventNs);
+  EXPECT_EQ(r.header.tsRecvNs, b.header.tsRecvNs);
+  EXPECT_EQ(r.header.providerSeq, b.header.providerSeq);
+  EXPECT_EQ(r.header.sessionId, b.header.sessionId);
+  EXPECT_EQ(r.header.symbolId, b.header.symbolId);
+  EXPECT_EQ(r.header.venueId, b.header.venueId);
+  EXPECT_EQ(r.header.instrumentId, b.header.instrumentId);
+  EXPECT_EQ(r.action, b.action);
+  EXPECT_EQ(r.side, b.side);
+  EXPECT_EQ(r.price, b.price);
+  EXPECT_EQ(r.size, b.size);
+  EXPECT_EQ(r.orderId, b.orderId);
+  EXPECT_EQ(r.priority, b.priority);
+  EXPECT_EQ(r.epoch, b.epoch);
+  EXPECT_EQ(r.flags, b.flags);
 }
 
 // A batch with no rows must still produce the canonical schema and decode to
@@ -838,11 +913,7 @@ TEST(IpcTest, EveryTableSurvivesAnIpcStreamRoundTrip) {
         },
         &decodeBookSnapshots,
         [](const SnapshotRecord& got, const SnapshotRecord& want) {
-          EXPECT_EQ(got.snapshotSeq, want.snapshotSeq);
-          EXPECT_EQ(got.level.side, want.level.side);
-          EXPECT_EQ(got.level.price, want.level.price);
-          EXPECT_EQ(got.level.size, want.level.size);
-          EXPECT_EQ(got.level.orderCount, want.level.orderCount);
+          expectSnapshotEq(got, want);
         });
   }
 }
@@ -1047,11 +1118,45 @@ TEST(CodecRefusalTest, AnOutOfDomainAggressorOrSnapshotSideIsRefused) {
   auto snaps = encodeBookSnapshots(snapshotFixtures(t), t.symbols, t.venues);
   ASSERT_TRUE(snaps.ok()) << snaps.status().ToString();
   {
-    auto bad = withColumnReplaced(**snaps, "side", uint8Column({0, 1, 2}));
+    // Row 2 is an Add: on Side::None it is an order no book can place.
+    auto bad = withColumnReplaced(**snaps, "side", uint8Column({2, 0, 2}));
     std::vector<SnapshotRecord> out;
     const auto st = decodeBookSnapshots(*bad, symbols, venues, out);
-    EXPECT_FALSE(st.ok()) << "side=2 decoded without complaint";
+    EXPECT_FALSE(st.ok()) << "an Add on side=2 decoded without complaint";
     EXPECT_NE(st.ToString().find("side"), std::string::npos) << st.ToString();
+  }
+  {
+    auto bad = withColumnReplaced(**snaps, "side", uint8Column({3, 0, 1}));
+    std::vector<SnapshotRecord> out;
+    const auto st = decodeBookSnapshots(*bad, symbols, venues, out);
+    EXPECT_FALSE(st.ok()) << "side=3 decoded without complaint";
+    EXPECT_NE(st.ToString().find("side"), std::string::npos) << st.ToString();
+  }
+  {
+    // The Clear row on Side::None is the vendor's own shape and is legal.
+    std::vector<SnapshotRecord> out;
+    ASSERT_TRUE(decodeBookSnapshots(**snaps, symbols, venues, out).ok());
+    EXPECT_EQ(out[0].action, BookAction::Clear);
+    EXPECT_EQ(out[0].side, Side::None);
+  }
+}
+
+TEST(CodecRefusalTest, ASnapshotRowThatIsNeitherAClearNorAnAddIsRefused) {
+  // A book is seeded from a snapshot through onReset / onAdd only, so an
+  // Update, Delete, Trade or TickSize row has no meaning there and would be
+  // dropped by the replay; 6 is outside BookAction altogether.
+  Tables t;
+  auto snaps = encodeBookSnapshots(snapshotFixtures(t), t.symbols, t.venues);
+  ASSERT_TRUE(snaps.ok()) << snaps.status().ToString();
+  SymbolTable symbols, venues;
+  for (const int action : {1, 2, 3, 4, 6}) {
+    SCOPED_TRACE("action=" + std::to_string(action));
+    auto bad = withColumnReplaced(**snaps, "action", uint8Column({5, 0, action}));
+    std::vector<SnapshotRecord> out;
+    const auto st = decodeBookSnapshots(*bad, symbols, venues, out);
+    EXPECT_FALSE(st.ok()) << "a snapshot row with action " << action << " decoded";
+    EXPECT_NE(st.ToString().find("action"), std::string::npos) << st.ToString();
+    EXPECT_TRUE(out.empty()) << "a refused batch left rows behind";
   }
 }
 
@@ -1231,6 +1336,149 @@ TEST(CodecRefusalTest, ANullInANonNullableColumnIsRefused) {
   std::vector<TickRecord> out;
   const auto st = decodeTicks(*bad, RecordKind::Trade, symbols, venues, out);
   EXPECT_FALSE(st.ok()) << "a null price decoded into a TickRecord";
+}
+
+// ---------------------------------------------------------------------------
+// The Arrow schemas against the ClickHouse DDL (ENC-1666)
+// ---------------------------------------------------------------------------
+//
+// Each canonical Arrow schema is the shape of one L1 table, and the two are
+// written in two languages in two files. ENC-1663 reshaped `book_snapshots`
+// and left the Arrow side behind for want of exactly this test. So the live
+// `CREATE TABLE` block is parsed out of data/schema/clickhouse.sql and its
+// columns compared, by NAME, ORDER and TYPE, against the Arrow schema.
+//
+// Type equivalence is the one the codec and the ArrowStream transport rely on:
+// timestamp(ns, UTC) <-> DateTime64(9, 'UTC'), dictionary<_, utf8> <->
+// LowCardinality(String), boolean <-> UInt8 (ClickHouse stores a bool as a
+// byte), and each integer width to its ClickHouse name.
+
+struct DdlColumn {
+  std::string name;
+  std::string type;
+};
+
+std::string trim(std::string s) {
+  const auto b = s.find_first_not_of(" \t");
+  if (b == std::string::npos) return "";
+  const auto e = s.find_last_not_of(" \t,");
+  return s.substr(b, e - b + 1);
+}
+
+// The columns of `CREATE TABLE IF NOT EXISTS krn.<table>`, in order. Comment
+// lines and INDEX lines are skipped; the type is everything between the name
+// and `CODEC(`, or the end of the line.
+std::vector<DdlColumn> ddlColumns(const std::string& table) {
+  const std::string path =
+      std::string(KRN_TEST_SOURCE_DIR) + "/data/schema/clickhouse.sql";
+  std::ifstream in(path);
+  EXPECT_TRUE(in) << "cannot read " << path;
+  const std::string header =
+      "CREATE TABLE IF NOT EXISTS " + std::string(kL1Database) + "." + table;
+  std::vector<DdlColumn> cols;
+  std::string line;
+  bool inTable = false;
+  while (std::getline(in, line)) {
+    if (!inTable) {
+      inTable = (line == header);
+      continue;
+    }
+    if (line == "(") continue;
+    if (line.rfind(")", 0) == 0) return cols;
+    const std::string body = trim(line);
+    if (body.empty() || body.rfind("--", 0) == 0 || body.rfind("INDEX ", 0) == 0) {
+      continue;
+    }
+    const auto sp = body.find(' ');
+    if (sp == std::string::npos) {
+      ADD_FAILURE() << "unparseable column line in " << table << ": " << line;
+      continue;
+    }
+    std::string type = body.substr(sp + 1);
+    const auto codec = type.find("CODEC(");
+    if (codec != std::string::npos) type = type.substr(0, codec);
+    cols.push_back({body.substr(0, sp), trim(type)});
+  }
+  ADD_FAILURE() << "no complete `" << header << "` block in " << path;
+  return {};
+}
+
+std::string clickHouseTypeOf(const arrow::DataType& t) {
+  switch (t.id()) {
+    case arrow::Type::TIMESTAMP: {
+      const auto& ts = static_cast<const arrow::TimestampType&>(t);
+      if (ts.unit() == arrow::TimeUnit::NANO && ts.timezone() == "UTC") {
+        return "DateTime64(9, 'UTC')";
+      }
+      return "<timestamp " + t.ToString() + ">";
+    }
+    case arrow::Type::DICTIONARY: {
+      const auto& d = static_cast<const arrow::DictionaryType&>(t);
+      if (d.value_type()->id() == arrow::Type::STRING) return "LowCardinality(String)";
+      return "<dictionary " + t.ToString() + ">";
+    }
+    case arrow::Type::BOOL:   return "UInt8";
+    case arrow::Type::UINT8:  return "UInt8";
+    case arrow::Type::UINT16: return "UInt16";
+    case arrow::Type::UINT32: return "UInt32";
+    case arrow::Type::UINT64: return "UInt64";
+    case arrow::Type::INT64:  return "Int64";
+    default:                  return "<unmapped " + t.ToString() + ">";
+  }
+}
+
+void expectSchemaMatchesDdl(const arrow::Schema& schema, const std::string& table) {
+  const auto ddl = ddlColumns(table);
+  ASSERT_FALSE(ddl.empty()) << "anti-vacuity: no DDL columns for " << table;
+  std::vector<std::string> want, got;
+  for (const auto& c : ddl) want.push_back(c.name + " " + c.type);
+  for (const auto& f : schema.fields()) {
+    got.push_back(f->name() + " " + clickHouseTypeOf(*f->type()));
+  }
+  EXPECT_EQ(got, want) << "the Arrow schema and krn." << table
+                       << "'s DDL disagree (name, order or type)";
+}
+
+TEST(SchemaDdlTest, BookSnapshotsMatchesTheDdl) {
+  expectSchemaMatchesDdl(*bookSnapshotsSchema(), "book_snapshots");
+  // The columns ENC-1663 added and the revision-1 ones it removed.
+  EXPECT_NE(bookSnapshotsSchema()->GetFieldIndex("order_ts"), -1);
+  EXPECT_NE(bookSnapshotsSchema()->GetFieldIndex("order_id"), -1);
+  EXPECT_EQ(bookSnapshotsSchema()->GetFieldIndex("snapshot_seq"), -1);
+  EXPECT_EQ(bookSnapshotsSchema()->GetFieldIndex("order_count"), -1);
+}
+
+TEST(SchemaDdlTest, BookEventsMatchesTheDdl) {
+  expectSchemaMatchesDdl(*bookEventsSchema(), "book_events");
+}
+
+TEST(SchemaDdlTest, TradesMatchesTheDdl) {
+  expectSchemaMatchesDdl(*tradesSchema(), "trades");
+}
+
+TEST(SchemaDdlTest, TheComparisonSeesADifference) {
+  // Positive control: a schema that differs from the DDL in one column type,
+  // and one that differs in order, must not compare equal, or the tests above
+  // are agreeing for a reason that is not the columns.
+  const auto ddl = ddlColumns("book_snapshots");
+  ASSERT_GE(ddl.size(), 9u);
+  auto fields = bookSnapshotsSchema()->fields();
+  std::vector<std::string> want;
+  for (const auto& c : ddl) want.push_back(c.name + " " + c.type);
+
+  auto retyped = fields;
+  const int ix = bookSnapshotsSchema()->GetFieldIndex("epoch");
+  ASSERT_GE(ix, 0);
+  retyped[static_cast<std::size_t>(ix)] = arrow::field("epoch", arrow::uint64(), false);
+  std::vector<std::string> got;
+  for (const auto& f : retyped) got.push_back(f->name() + " " + clickHouseTypeOf(*f->type()));
+  EXPECT_NE(got, want);
+
+  auto swapped = fields;
+  std::swap(swapped[swapped.size() - 1], swapped[swapped.size() - 2]);
+  got.clear();
+  for (const auto& f : swapped) got.push_back(f->name() + " " + clickHouseTypeOf(*f->type()));
+  EXPECT_NE(got, want);
 }
 
 // `kL1Database` is the name C++ uses for the L1 database (the benchmarks, the

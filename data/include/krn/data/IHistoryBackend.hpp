@@ -132,7 +132,11 @@ public:
   virtual std::unique_ptr<IBlockStream> select(const Selection& sel) = 0;
 
   // READ, the book case. The newest persisted snapshot at or before tsNs.
-  // Only when capabilities().snapshots.
+  // Only when capabilities().snapshots. The batch is `bookSnapshotsSchema()`:
+  // every row of that one snapshot (one shared ts_event, the as-of instant),
+  // the Clear first, then one Add per resting order, in (ts_event,
+  // provider_seq) order — what `decodeBookSnapshots` turns into
+  // SnapshotRecords for onReset / onAdd (ENC-1663, ENC-1666).
   //
   // This is the one piece of materialized derived state in the design and it
   // is argued rather than assumed (docs §8.5, Q9): without it, seeding a book

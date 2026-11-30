@@ -611,6 +611,14 @@ sequence 0), pass that check on its own, and gets no `book_snapshots` window. Th
 `splitSnapshot`, `checkSnapshotAsOf` and `checkDeliveredBookDay` (`IngestJob.hpp`), each
 refusal tested in `data/tests/IngestSnapshotTest.cpp`. The cadence snapshot above is still not built.
 
+The Arrow side has the same shape (ENC-1666, schema version 3): `bookSnapshotsSchema()` is
+the table's columns in DDL order, `SnapshotRecord` is one row, and `snapshotRowOf` is the one
+mapping from a decoded `BookRecord` to it, used by the ingest insert too. The decode refuses a
+row that is neither a Clear nor an Add, and an Add on side `None`. `SchemaDdlTest` compares each
+Arrow schema with its `CREATE TABLE` by name, order and type, and NVDA 2026-10-27's 4116
+snapshot rows round-trip through an lz4 Arrow stream field for field
+(`data/tests/SnapshotArrowNvdaTest.cpp`). This is what the replay read path seeds a book from.
+
 ### 8.6 Engine and re-ingest — plain `MergeTree`, drop-partition reload
 
 ```sql

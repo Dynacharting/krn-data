@@ -337,9 +337,10 @@ SETTINGS index_granularity = 8192;
 -- seed means replaying EVERY order event from session open — a full trading
 -- day of per-order messages, per research run. That is the dominant cost of
 -- windowed research, so snapshots are required rather than argued.
--- IL1Store::latestSnapshotAtOrBefore(symbol, ts) turns it into a point lookup,
--- and onSnapshotPerOrder(symbol, orders, snapshotSeq) already takes the
--- resume seq.
+-- IL1Store::latestSnapshotAtOrBefore(symbol, ts) turns it into a point lookup
+-- on ts_event; the rows come back in the Arrow `bookSnapshotsSchema()`, whose
+-- columns are this table's in this order (krn::data::SnapshotRecord,
+-- SchemaDdlTest, ENC-1666), and are replayed through onReset / onAdd.
 --
 -- A snapshot is materialized STATE, which brushes against "no derived layers"
 -- (SPEC D4). The distinction is that it is raw book state, not an aggregate:
