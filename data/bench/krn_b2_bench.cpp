@@ -711,6 +711,9 @@ struct Args {
   unsigned    threads = std::thread::hardware_concurrency();
   Falsify     falsify = Falsify::None;
   std::string dumpDir;  // ENC-1750: keep the reference bytes (outside timing)
+  // ENC-1750 diagnostics, never used for a timing-table row:
+  int         onlyStep = 0;     // run just this step (its own first iteration is the reference)
+  int         historyMax = 0;   // override Config::taHistoryMax (0 = the engine default)
 };
 
 // ENC-1750 — write the reference (step 1, first measured iteration) to `dir`,
@@ -767,6 +770,7 @@ int usage() {
       "usage: krn_b2_bench --dbn <trades.dbn|mbo.dbn> [--iterations N] [--warmup W] [--threads T]\n"
       "                    [--falsify=ulp|drop|swap|store|readkey] [--graph=default|wide]\n"
       "                    [--dump-dir DIR]  (ENC-1750: write step 1's reference bytes to DIR)\n"
+      "                    [--only-step N] [--ta-history-max H]  (ENC-1750 diagnostics only)\n"
       "  exit 0: every iteration of every step byte-identical to step 1\n"
       "  exit 1: a mismatch (a finding)\n"
       "  exit 2: could not run\n";
@@ -860,8 +864,10 @@ int measure(const Args& a, const Sample& sample, const std::vector<Rec>& all,
     for (int it = -a.warmup; it < a.iterations; ++it) {
       for (std::size_t si = 0; si < ss.size(); ++si) {
         const auto& step = ss[si];
+        if (a.onlyStep != 0 && step.number != a.onlyStep) continue;
         util::Config cfg;
         step.configure(cfg);
+        if (a.historyMax > 0) cfg.taHistoryMax = a.historyMax;
         Rig rig(a.threads, cfg, sample.ticker, symbols);
         const int target = a.falsify == Falsify::ReadKey ? 5 : 2;
         FalsifyState* f = (step.number == target && a.falsify != Falsify::None) ? &fstate : nullptr;
@@ -938,10 +944,11 @@ int measure(const Args& a, const Sample& sample, const std::vector<Rec>& all,
   std::printf("|---|---|---:|---:|---:|---:|---:|---:|---:|\n");
   double baseMedian = 0.0;
   for (std::size_t si = 0; si < ss.size(); ++si) {
+    if (seconds[si].empty()) continue;  // --only-step skipped it
     std::vector<double> rps;
     for (double t : seconds[si]) rps.push_back(static_cast<double>(rows.size()) / t);
     const double med = percentile(rps, 0.5);
-    if (si == 0) baseMedian = med;
+    if (baseMedian == 0.0) baseMedian = med;
     std::printf("| %d | %s — %s | %zu | %zu | %.0f | %.0f | %.0f | %.3f | %.2fx |\n",
                 ss[si].number, ss[si].id, ss[si].what, rows.size(), rps.size(), med,
                 percentile(rps, 0.1), percentile(rps, 0.9), 1e6 / med, med / baseMedian);
@@ -983,6 +990,8 @@ int main(int argc, char** argv) {
     else if (const char* v3 = val("--warmup")) a.warmup = std::atoi(v3);
     else if (const char* v4 = val("--threads")) a.threads = static_cast<unsigned>(std::atoi(v4));
     else if (const char* v6 = val("--dump-dir")) a.dumpDir = v6;
+    else if (const char* v7 = val("--only-step")) a.onlyStep = std::atoi(v7);
+    else if (const char* v8 = val("--ta-history-max")) a.historyMax = std::atoi(v8);
     else if (const char* g = val("--graph")) {
       const std::string k = g;
       if (k == "wide") gWideGraph = true;
@@ -998,6 +1007,10 @@ int main(int argc, char** argv) {
     } else return usage();
   }
   if (a.dbn.empty() || a.iterations < 1 || a.warmup < 0 || a.threads < 1) return usage();
+  // The diagnostics change what runs, so they never produce reference bytes or a verdict.
+  const bool diag = a.onlyStep != 0 || a.historyMax != 0;
+  if (a.onlyStep != 0 && a.onlyStep != 1 && a.onlyStep != 2 && a.onlyStep != 3 && a.onlyStep != 5) return usage();
+  if (a.historyMax < 0 || (diag && (!a.dumpDir.empty() || a.falsify != Falsify::None))) return usage();
 
   // The engine bootstrap Host::run performs (src/host/Host.cpp step 3).
   krn::registerBuiltinFunctions();
