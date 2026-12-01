@@ -26,6 +26,11 @@
 #   KRN_SQL_CSV           per-run CSV path (default: none)
 #   KRN_SQL_LOCK          a lock file to hold for each (graph, day) with flock, so
 #                         two benchmarks never time at once (default: none)
+#   KRN_SQL_MAX_LOAD      if set, a (graph, day) starts only once the 1-minute load
+#                         is below it, re-checked after taking KRN_SQL_LOCK; it
+#                         gives up (exit 2) after KRN_SQL_GATE_WAIT seconds
+#                         (default 3600). Checked at the START of a cell only: the
+#                         load printed after it is the record of what happened.
 #   KRN_B1_WORKSPACE, KRN_B1_CH_CPUS, KRN_B1_BENCH_CPU
 #                         exactly as run_b1.sh: the workspace root, the server's
 #                         CPUs (default 0-5,8-13) and the client's (default 7)
@@ -98,17 +103,42 @@ echo "kernel:    $(uname -r)   cpu: $(lscpu | sed -n 's/^Model name:[[:space:]]*
 echo "loadavg:   $(cat /proc/loadavg)  (start)"
 
 csvflag=(); [[ -n "${KRN_SQL_CSV:-}" ]] && csvflag=(--csv "$KRN_SQL_CSV")
-lock=(); [[ -n "${KRN_SQL_LOCK:-}" ]] && lock=(flock "$KRN_SQL_LOCK")
-rc_all=0
-for g in "${graphs[@]}"; do
-  for d in "${days[@]}"; do
-    dumpflag=(); [[ -n "${KRN_SQL_DUMP_DIR:-}" ]] && dumpflag=(--dump-dir "$KRN_SQL_DUMP_DIR/$g-$d")
-    echo
-    echo "## $g graph, NVDA $d — loadavg before: $(cat /proc/loadavg)"
-    "${lock[@]}" env STACK_PORT_OFFSET="$off" taskset -c "$bench_cpu" "$bin" \
+maxload="${KRN_SQL_MAX_LOAD:-}"
+gate_wait="${KRN_SQL_GATE_WAIT:-3600}"
+load1() { cut -d' ' -f1 /proc/loadavg; }
+below() { awk -v l="$(load1)" -v m="$1" 'BEGIN { exit !(l < m) }'; }
+
+# One cell: the gate (if any), then the binary, under the lock (if any). Runs in
+# a subshell so the lock is held only for the cell; fd 9 carries it.
+cell() {
+  local g=$1 d=$2 waited=0
+  local dumpflag=(); [[ -n "${KRN_SQL_DUMP_DIR:-}" ]] && dumpflag=(--dump-dir "$KRN_SQL_DUMP_DIR/$g-$d")
+  (
+    while :; do
+      if [[ -n "$maxload" ]]; then
+        until below "$maxload"; do
+          (( waited >= gate_wait )) && { echo "run_sql_baseline.sh: load $(load1) stayed >= $maxload for ${gate_wait}s" >&2; exit 2; }
+          sleep 20
+          waited=$((waited + 20))
+        done
+      fi
+      [[ -n "${KRN_SQL_LOCK:-}" ]] && { exec 9>>"$KRN_SQL_LOCK"; flock 9; }
+      if [[ -z "$maxload" ]] || below "$maxload"; then break; fi
+      [[ -n "${KRN_SQL_LOCK:-}" ]] && flock -u 9   # load rose while waiting for the lock
+    done
+    echo "## $g graph, NVDA $d — loadavg at start: $(cat /proc/loadavg)${maxload:+ (gate: 1-min < $maxload)}"
+    STACK_PORT_OFFSET="$off" taskset -c "$bench_cpu" "$bin" \
       --sql "$here/sql_baseline/$g.sql" --day "$d" --host-data-dir "$data" \
       --cold-iters "${KRN_SQL_COLD_ITERS:-5}" --warm-iters "${KRN_SQL_WARM_ITERS:-7}" \
       --warmup-iters "${KRN_SQL_WARMUP_ITERS:-1}" "${dumpflag[@]}" "${csvflag[@]}"
+  )
+}
+
+rc_all=0
+for g in "${graphs[@]}"; do
+  for d in "${days[@]}"; do
+    echo
+    cell "$g" "$d"
     rc=$?
     echo "  loadavg after: $(cat /proc/loadavg)"
     if [[ $rc -ne 0 ]]; then
