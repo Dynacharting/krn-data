@@ -174,6 +174,18 @@ if (KRN_DATA_BUILD_BENCHMARKS)
   krn_apply_warnings(krn_b1_transport)
   message(STATUS "krn-data: KRN_DATA_BUILD_BENCHMARKS=ON, krn_b1_transport enabled "
                  "(clickhouse-cpp v2.6.2 @ 001025cd)")
+
+  # krn_sql_baseline -- the SQL baseline for B2 (ENC-1751; chart-fill SPEC D-d).
+  # B2's graph as ClickHouse window functions (data/bench/sql_baseline/*.sql),
+  # timed over the native protocol under the D13 caps it reads back. A bench
+  # yardstick only: no library target links it and nothing outside data/bench/
+  # names the .sql files (data-layer D1, D2 stand). data/bench/run_sql_baseline.sh
+  # pins cores and runs it.
+  add_executable(krn_sql_baseline "${CMAKE_CURRENT_SOURCE_DIR}/bench/sql_baseline_main.cpp")
+  target_include_directories(krn_sql_baseline SYSTEM PRIVATE ${_kd_chcpp_inc})
+  target_link_libraries(krn_sql_baseline PRIVATE krn_data clickhouse-cpp-lib)
+  krn_apply_warnings(krn_sql_baseline)
+  message(STATUS "krn-data: KRN_DATA_BUILD_BENCHMARKS=ON, krn_sql_baseline enabled")
 endif()
 
 # ---------------------------------------------------------------------------
