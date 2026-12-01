@@ -502,7 +502,8 @@ arrow::Result<std::unique_ptr<IBlockStream>> ClickHouseL1Store::select(
                             ? "nothing is recorded for it (never ingested)"
                             : (c.survived == 0 ? "no recorded window is complete "
                                                  "(a re-ingest in flight, or failed)"
-                                               : "it is only partly covered");
+                                               : "the complete windows recorded for it "
+                                                 "do not cover the range");
       return asFinding(arrow::Status::Invalid(
           "L1 is not complete for ", symbol, " / ", *l1KindName(sel.kind), " over ",
           formatRange(sel.range.fromNs, sel.range.toNs), ": ", why,
