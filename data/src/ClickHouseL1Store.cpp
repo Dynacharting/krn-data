@@ -20,6 +20,8 @@
 #include <charconv>
 #include <cstdlib>
 #include <exception>
+#include <functional>
+#include <limits>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -152,29 +154,23 @@ arrow::Result<std::shared_ptr<arrow::Array>> copyDictionary(
       // indistinguishable from a provider gap (Schema.hpp): refuse it.
       return colError(name, "row " + std::to_string(i) + " is an empty string");
     }
-    auto a = byAddress.find(s.data());
+    const AddrKey ak{s.data(), s.size()};
     Index k;
-    if (a != byAddress.end() && values[static_cast<std::size_t>(a->second)] == s) {
+    if (auto a = byAddress.find(ak); a != byAddress.end()) {
       k = a->second;
     } else {
-      auto v = byValue.find(s);
-      if (v == byValue.end()) {
-        if (values.size() >= static_cast<std::size_t>(std::numeric_limits<Index>::max())) {
+      std::string owned(s);
+      if (auto v = byValue.find(owned); v != byValue.end()) {
+        k = v->second;
+      } else {
+        if (byValue.size() >= static_cast<std::size_t>(std::numeric_limits<Index>::max())) {
           return colError(name, "more distinct values than the index type holds");
         }
-        k = static_cast<Index>(values.size());
-        values.emplace_back(s);
+        k = static_cast<Index>(byValue.size());
         ARROW_RETURN_NOT_OK(dict.Append(s.data(), static_cast<std::int32_t>(s.size())));
-        // Re-key every entry: `values` may have reallocated, moving the
-        // short strings the views point into.
-        byValue.clear();
-        for (std::size_t j = 0; j < values.size(); ++j) {
-          byValue.emplace(values[j], static_cast<Index>(j));
-        }
-      } else {
-        k = v->second;
+        byValue.emplace(std::move(owned), k);
       }
-      byAddress[s.data()] = k;
+      byAddress.emplace(ak, k);
     }
     idx.UnsafeAppend(k);
   }
