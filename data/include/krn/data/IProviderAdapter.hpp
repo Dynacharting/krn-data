@@ -26,6 +26,7 @@
 #include <string_view>
 #include <vector>
 
+#include "krn/data/IHistoryBackend.hpp"
 #include "krn/data/Schema.hpp"
 
 namespace arrow { class RecordBatch; }
@@ -53,21 +54,8 @@ struct ProviderCapabilities {
   std::int64_t maxHistoryLookbackNs = 0;  // 0 == unknown / unlimited
 };
 
-// Half-open event-time range [fromNs, toNs). Half-open everywhere in this
-// design: a closed upper bound double-delivers the boundary record on a splice,
-// which is exactly the duplicate-bar bug the seq dedup exists to avoid.
-struct TimeRange {
-  std::int64_t fromNs = 0;
-  std::int64_t toNs   = 0;        // 0 == open-ended (live)
-};
-
-// One decoded, canonical batch plus what kind of rows it holds. Batches are
-// single-kind: a batch mixing trades and book events would need the union
-// schema §5 rejects.
-struct CanonicalBatch {
-  RecordKind                          kind = RecordKind::Trade;
-  std::shared_ptr<arrow::RecordBatch> batch;
-};
+// TimeRange and CanonicalBatch moved to IHistoryBackend.hpp (ENC-1771), which
+// is in the build; this sketch includes it for them.
 
 using BatchSink = std::function<void(CanonicalBatch)>;
 

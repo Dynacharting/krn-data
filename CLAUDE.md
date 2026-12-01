@@ -52,6 +52,13 @@ with B1's pinning and cap checks, and `--dump-dir` output feeds `compare_sql_krn
 against `krn_b2_bench --dump-dir` (ENC-1750). Results: `data/bench/sql-baseline-nvda.md`. Nothing
 under `data/src` or `data/include` may name these files.
 
+L1 read path (ENC-1771): `ClickHouseL1Store` (`IHistoryBackend.hpp`) reads over the native
+protocol with clickhouse-cpp, which is now fetched in every configure and linked PRIVATE into
+`krn_data`; only `ClickHouseNative.hpp` names its headers. Live check, against a server with
+an ingested day: `STACK_PORT_OFFSET=<n> build/data/krn_l1_read --symbol NVDA --kind trades
+--day YYYYMMDD --expect-rows <the count krn_ingest verify prints>`. Exit 0 read, 1 a finding
+(not complete, count mismatch), 2 could not run.
+
 This repo's names are `KRN_DATA_BUILD_*` (options) and `KRN_DATA_KRN_*` (the pin). Never
 add a `KRN_BUILD_*` option here, and never reuse the engine data layer's
 `KRN_DATA_ARROW_*`, `KRN_DATA_DBN_*` or `KRN_DATA_TEST_*` names for anything else.
