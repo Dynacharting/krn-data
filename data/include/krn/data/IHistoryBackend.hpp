@@ -1,7 +1,11 @@
 #pragma once
 //
-// L1 row source — design sketch (ENC-1478, docs/data-layer.md §1, §8).
-// NOT IN THE BUILD. See data/README.md.
+// L1 row source (ENC-1478 design, built by ENC-1771).
+// IN THE BUILD: `IL1Store` and `ClickHouseL1Store` (src/ClickHouseL1Store.cpp).
+//
+// Design: docs/data-layer.md §1, §5.2, §8, §12.3; krn specs/2026-10-14-krn-data-layer
+// D1, D2, D11; encultured-workspace specs/2026-12-01-chart-fill/SPEC.md §2.2 I1, I3
+// and D-l.
 //
 // ============================================================================
 // THIS INTERFACE SELECTS ROWS. IT DOES NOT COMPUTE VALUES.
@@ -18,70 +22,94 @@
 // manufactured by the storage layer is indistinguishable from an indication,
 // so there is no tolerance at which a second implementation is safe.
 //
-// Therefore the ONLY operations this interface may push into the store are
+// Therefore the ONLY operations this interface pushes into the store are
 // lossless by construction — a row either satisfies a predicate or it does
 // not, and no arithmetic happens on the way:
 //
 //     permitted : WHERE on symbol / ts_event / provider_seq
 //                 partition pruning
-//                 column projection
+//                 column projection (bare column names only)
 //                 ORDER BY matching the physical primary key
-//                 LIMIT, AT THE QUERY-LAYER BOUNDARY ONLY (see below)
 //
 //     FORBIDDEN : any aggregate function    (avg, sum, min, max, count, argMin)
 //                 any window function       (OVER, LAST_VALUE, exponentialMovingAverage)
 //                 any expression in the projection list
 //                 GROUP BY of any kind
 //                 time bucketing            (toStartOfMinute, intDiv(ts, N))
+//                 LIMIT                     (see below)
 //
-// LIMIT HAZARD. A LIMIT is safe as a page cap on a RAW row request. It is NOT
-// safe as a bound on a graph's input: it truncates the warm-up region and so
-// changes every value the graph emits. The planner emits LIMIT only for a raw
-// page, never for a computation feed.
+// LIMIT HAZARD. A LIMIT truncates a graph's warm-up region and so changes every
+// value the graph emits. The sketch carried a raw-page `rawPageLimit` and a
+// `beforeNs` cursor for a chart scroll-back shape; chart fill does not page L1
+// (SPEC D-l: replay the whole range, run, filter), so ENC-1771 builds neither
+// and `Selection` cannot express a LIMIT at all.
 //
-// Enforcement is a LINT on the generated SQL (Shim.hpp, docs §5.4), not a
-// parity diff. A lint fails at build time on the SHAPE of the query; a diff
-// can only detect a numerical divergence after it has shipped, and across two
-// engines it would need a tolerance — which is the noise floor we cannot
-// accept.
+// THE READ RULE IS INSIDE `select`, NOT BESIDE IT (chart-fill §2.2 I3,
+// data-layer D11: "completeness is recorded, never inferred, and an incomplete
+// window fails"). Before a single row is read, `select` asks `isComplete` for
+// every (symbol, kind) of the selection and refuses — a finding, with the first
+// uncovered interval — if any is not covered. A caller cannot get a short
+// answer by forgetting to ask first. The three cases a plain SELECT cannot tell
+// apart are why:
+//     the market was quiet          -> this is data
+//     the provider has a hole       -> a `gaps` row (never from a seq jump:
+//                                      venue seq is not contiguous per symbol,
+//                                      docs §8.8, ENC-1506)
+//     WE HAVE NOT INGESTED IT YET   -> nothing at all
 //
 // NO DERIVED LAYERS (docs §8.1). There is no L2, no rollup, no materialized
-// bar table, no feature store. Research is ad hoc with no stable access
-// pattern, so a derived layer is a bet on queries nobody has written; and
-// under §1 any COMPUTED layer would be a second implementation besides.
-// ClickHouse PROJECTIONS are allowed and are not a layer — same data, same
-// columns, no new semantics, just a second physical sort order (docs §8.2).
+// bar table, no feature store.
+//
+// WHAT THE SKETCH HAD AND THIS DOES NOT (ENC-1771, recorded on the ticket):
+//   * `latestSnapshotAtOrBefore` — Nick, 2026-12-01 (chart-fill Q11): "NO
+//     SNAPSHOTS, ever"; the book plugin rebuilds from raw MBO (ENC-1757).
+//   * `insert` / `flush` — krn never writes the raw path; the ingest job
+//     (`krn_ingest`, IngestJob.cpp) is L1's one writer and stays on HTTP.
+//   * `BackendCapabilities` — every field described a capability of the
+//     removed methods or of a second backend.
+//   * `FixtureL1Store` / `makeL1Store` — the service-free store for the
+//     replay-parity gate is that gate's ticket's to design (ENC-1776).
 //
 
+#include <arrow/record_batch.h>
+#include <arrow/result.h>
+
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
-#include "krn/data/Schema.hpp"
-
-namespace arrow { class RecordBatch; }
+#include "krn/data/IngestWindows.hpp"
+#include "krn/data/TickRecord.hpp"
 
 namespace krn::data {
 
-struct TimeRange;          // IProviderAdapter.hpp
-struct CanonicalBatch;     // IProviderAdapter.hpp
-
-// ---------------------------------------------------------------------------
-
-struct BackendCapabilities {
-  bool concurrentWriters = false;
-  bool projections       = false;  // a second physical sort order (docs §8.2)
-  bool skipIndexes       = false;
-  bool snapshots         = false;  // serves latestSnapshotAtOrBefore (docs §8.5, Q9)
-  bool idempotentReIngest= false;  // ReplacingMergeTree on a UNIQUE sort key (docs §8.6, C12)
-  std::string describe;            // one line, for the startup log
+// Half-open event-time range [fromNs, toNs) on ts_event. Half-open everywhere
+// in this design: a closed upper bound double-delivers the boundary record on
+// a splice. The store refuses `toNs <= fromNs`; there is no open-ended form
+// on a read (a read of L1 is a read of the past).
+struct TimeRange {
+  std::int64_t fromNs = 0;
+  std::int64_t toNs   = 0;
 };
+
+// One decoded, canonical batch plus what kind of rows it holds. Batches are
+// single-kind: a batch mixing trades and book events would need the union
+// schema §5 rejects. With no projection, `batch->schema()` equals
+// `schemaFor(kind)` (metadata included), so `decodeTicks` / `decodeBookEvents`
+// accept it as is.
+struct CanonicalBatch {
+  RecordKind                          kind = RecordKind::Trade;
+  std::shared_ptr<arrow::RecordBatch> batch;
+};
+
+// The L1 `kind` string for a record kind — the value of `krn.ingest_windows.kind`
+// and the event table's name. nullopt for a kind with no L1 table a read may
+// select (Quote: the table is commented out of the DDL; BookSnapshot: chart
+// fill never seeds from snapshots, Q11).
+std::optional<std::string_view> l1KindName(RecordKind kind) noexcept;
 
 // A PULL-based block stream, and pull is the point: krn computes slower than
 // ClickHouse reads, so a push stream would deliver the whole window as fast as
@@ -90,32 +118,27 @@ struct BackendCapabilities {
 class IBlockStream {
 public:
   virtual ~IBlockStream() = default;
-  // std::nullopt when exhausted.
-  virtual std::optional<CanonicalBatch> next() = 0;
+  // std::nullopt when exhausted. An error ends the stream; a later call
+  // returns the same error.
+  virtual arrow::Result<std::optional<CanonicalBatch>> next() = 0;
+  // Abandons the query. next() after cancel() returns std::nullopt.
   virtual void cancel() noexcept = 0;
 };
 
 // What rows to select. Deliberately NOT a query string and NOT an interval:
 // there is no `interval` parameter anywhere in this interface, because an
 // interval implies bucketing and bucketing is computation. Bars are produced
-// by krn's TumblingWindow / BucketTime, from the rows this returns.
+// by krn's nodes, from the rows this returns.
 struct Selection {
-  std::span<const std::string> symbols;
-  TimeRange                    range;        // half-open [fromNs, toNs) on ts_event
-  RecordKind                   kind = RecordKind::Trade;
+  std::vector<std::string> symbols;   // at least one; each checked by isComplete
+  TimeRange                range;     // half-open [fromNs, toNs) on ts_event
+  RecordKind               kind = RecordKind::Trade;
 
-  // Column projection, derived by the planner from the fields the manifest
-  // actually reads (docs §5.1). Empty means every column of `kind`'s schema,
-  // which on a column store is the expensive default and should be rare.
-  std::span<const std::string> columns;
-
-  // Raw-page cap only. MUST be nullopt for a computation feed — see the LIMIT
-  // hazard above.
-  std::optional<std::uint64_t> rawPageLimit;
-
-  // Cursor for backward pagination of a raw page (the chart scroll-back
-  // shape; feed-simulator's `before` parameter is the prior art).
-  std::optional<std::int64_t>  beforeNs;
+  // Column projection, derived by the planner (ENC-1772) from the fields the
+  // tree reads. Empty means every column of `kind`'s schema. Names must be
+  // columns of `schemaFor(kind)`; the batch carries them in schema order, not
+  // in the order given here.
+  std::vector<std::string> columns;
 };
 
 class IL1Store {
@@ -123,145 +146,90 @@ public:
   virtual ~IL1Store() = default;
 
   virtual std::string_view name() const noexcept = 0;
-  virtual BackendCapabilities capabilities() const noexcept = 0;
+
+  // INGEST COMPLETENESS (docs §12.3, data-layer D11). The verdict of
+  // `krn::data::isComplete` (IngestWindows.hpp) — THE one implementation of
+  // the read rule — over every `krn.ingest_windows` row recorded for
+  // (symbol, kind). `complete` is true iff [range.fromNs, range.toNs) is
+  // covered by the union of windows whose newest row is state = 1; `gap` names
+  // the first uncovered piece. The kind is part of the question because the
+  // rule is defined per (symbol, kind): a day ingested as trades says nothing
+  // about its book. An error Status means the store could not be asked; it is
+  // never an incomplete verdict.
+  virtual arrow::Result<Completeness> isComplete(std::string_view symbol,
+                                                 RecordKind kind,
+                                                 TimeRange range) const = 0;
 
   // READ. Rows ordered by (symbol, ts_event, provider_seq) — the physical
-  // primary key, so no sort executes. Half-open on ts_event: a closed upper
-  // bound re-delivers the boundary record at a splice, which is the
-  // duplicate-bar bug the seq dedup exists to catch rather than to need.
-  virtual std::unique_ptr<IBlockStream> select(const Selection& sel) = 0;
-
-  // READ, the book case. The newest persisted snapshot at or before tsNs.
-  // Only when capabilities().snapshots. The batch is `bookSnapshotsSchema()`:
-  // every row of that one snapshot (one shared ts_event, the as-of instant),
-  // the Clear first, then one Add per resting order, in (ts_event,
-  // provider_seq) order — what `decodeBookSnapshots` turns into
-  // SnapshotRecords for onReset / onAdd (ENC-1663, ENC-1666).
-  //
-  // This is the one piece of materialized derived state in the design and it
-  // is argued rather than assumed (docs §8.5, Q9): without it, seeding a book
-  // for an arbitrary window means replaying every delta from session open —
-  // O(session) PER RESEARCH RUN. The argument for it is that a book snapshot
-  // is raw book STATE, not an aggregate, and OrderBookManager is the single
-  // implementation of applying deltas either way.
-  virtual std::optional<CanonicalBatch> latestSnapshotAtOrBefore(
-      std::string_view symbol, std::int64_t tsNs) = 0;
-
-  // INGEST COMPLETENESS (docs §12.3). Returns true iff [fromNs, toNs) has been
-  // fully ingested for this symbol.
-  //
-  // This exists because the three cases below are INDISTINGUISHABLE in a plain
-  // SELECT, and the third silently returns a flat market:
-  //     the market was quiet          -> this is data
-  //     the provider has a hole       -> a `gaps` row, but NOT from a seq
-  //                                      jump: venue seq is not contiguous
-  //                                      per symbol (docs §8.8, ENC-1506)
-  //     WE HAVE NOT INGESTED IT YET   -> nothing at all
-  // A query over a window that is not complete must FAIL, not return a short
-  // answer.
-  virtual bool isComplete(std::string_view symbol, TimeRange range) const = 0;
-
-  // WRITE (ingest side only; krn never writes the raw path). Insert
-  // symbol-sorted batches per day partition: the sort key leads with symbol,
-  // so raw DBN file order forces a per-part re-sort (docs §8.6).
-  virtual void insert(const CanonicalBatch& batch) = 0;
-
-  // Durability barrier: returns once everything inserted is visible to a
-  // subsequent select().
-  virtual void flush() = 0;
+  // primary key, so no sort executes. Refuses (a finding, Verdict.hpp) unless
+  // isComplete holds for every symbol of `sel`; refuses (Invalid) a malformed
+  // selection. Nothing is read before both checks pass.
+  virtual arrow::Result<std::unique_ptr<IBlockStream>> select(
+      const Selection& sel) const = 0;
 };
 
 // ---------------------------------------------------------------------------
-// ClickHouse L1 — THE store, not an optional backend
+// ClickHouse L1 over the native protocol
 // ---------------------------------------------------------------------------
 //
-// docs/data-layer.md C10: with L1 in ClickHouse, history requires a service,
-// which contradicts the brief's original "no new required services". Resolved
-// as TWO DEPLOYMENT PROFILES rather than one compromise —
-//     research / ingest : ClickHouse L1 is a required service, by design
-//     client            : live-only, or reads a central L1 over the wire;
-//                         no local store at all
-// — and the dependency budget IMPROVES, because with no Parquet store there is
-// no DuckDB (docs §15). Parquet and DuckDB are dropped from the design
-// entirely; this file previously declared a ParquetHistoryBackend as the
-// default and that is gone.
+// TRANSPORT: NATIVE. B1 on the NVDA month (ENC-1662, data/bench/
+// b1_nvda_results.md) measured native 1.8–2.5× faster than HTTP `FORMAT
+// ArrowStream` in all 100 cells, so the read path speaks the native protocol
+// through clickhouse-cpp v2.6.2 — the client B1 measured, at the same pin. The
+// ingest job keeps its HTTP client (ClickHouseHttp.hpp): it is a writer, and
+// moving it is not this ticket.
 //
-// DDL: data/schema/clickhouse.sql.
+// clickhouse-cpp is a PRIVATE dependency of krn_data: no header in
+// include/krn/data/ outside `ClickHouseNative.hpp` names it, so krn_data's
+// consumers do not acquire its headers, and krn_engine acquires nothing (SPEC
+// D14; tools/check_engine_isolation.py).
 //
-// TRANSPORT IS UNDECIDED AND IS BENCHMARK B1 (docs §5.2, §14.3). Native
-// protocol speaks column blocks; HTTP speaks `FORMAT ArrowStream`. Either
-// avoids row materialization; B1 on the 1000-row T5 sample could not separate
-// them (docs §14.3), so which is faster is still open. This reverses
-// an earlier lean toward HTTP: that was right when the backend was optional,
-// and the shim's throughput is now the entire performance story.
+// ONE CONNECTION PER CALL. Each `select` opens its own connection, held by the
+// returned stream until it is exhausted, cancelled or destroyed, and each
+// `isComplete` opens one for its one query. A select occupies its connection
+// for the stream's lifetime, so sharing one would serialise every reader
+// behind the slowest consumer.
 class ClickHouseL1Store final : public IL1Store {
 public:
-  enum class Transport : std::uint8_t { Native = 0, HttpArrowStream = 1 };
-
   struct Config {
-    std::string  endpoint;
-    std::string  database{kL1Database};
-    std::string  user;
-    std::string  password;             // from env; never from an INI file
-    Transport    transport = Transport::Native;   // pending B1
-    bool         tls = false;
-    std::size_t  insertBatchRows = 0;
-    std::size_t  selectBlockRows = 0;  // tuned to cache, not convenience
-    std::int32_t queryTimeoutMs = 0;
+    std::string   host = "127.0.0.1";
+    std::uint16_t port = 9000;
+    std::string   database{kL1DatabaseName};
+    std::string   user = "default";
+    std::string   password;              // from env; never from an INI file
+    // `max_block_size` per select. ClickHouse 25.3 does not split a MergeTree
+    // granule below it (B1), so it is an upper bound, not a promise.
+    std::uint64_t selectBlockRows = 65536;
+    // How `host`/`port` were chosen, for the startup log. Set by
+    // resolveNativeConfig; free text otherwise.
+    std::string   how;
+    static constexpr std::string_view kL1DatabaseName = "krn";
   };
 
   explicit ClickHouseL1Store(Config cfg);
   ~ClickHouseL1Store() override;
 
   std::string_view name() const noexcept override;      // "clickhouse-l1"
-  BackendCapabilities capabilities() const noexcept override;
+  const Config& config() const noexcept;
 
-  std::unique_ptr<IBlockStream> select(const Selection& sel) override;
-  std::optional<CanonicalBatch> latestSnapshotAtOrBefore(
-      std::string_view symbol, std::int64_t tsNs) override;
-  bool isComplete(std::string_view symbol, TimeRange range) const override;
-  void insert(const CanonicalBatch& batch) override;
-  void flush() override;
-
-  // Applies data/schema/clickhouse.sql. Idempotent (every statement is
-  // IF NOT EXISTS). Startup only; krn never issues DDL on a hot path.
-  void ensureSchema();
+  arrow::Result<Completeness> isComplete(std::string_view symbol, RecordKind kind,
+                                         TimeRange range) const override;
+  arrow::Result<std::unique_ptr<IBlockStream>> select(
+      const Selection& sel) const override;
 
 private:
-  struct Impl;
-  std::unique_ptr<Impl> impl_;
+  Config cfg_;
 };
 
-// ---------------------------------------------------------------------------
+// WHICH SERVER — the native-port twin of `ch::resolveTarget`'s precedence, for
+// the same safety reason (an offset worktree must reach its OWN server):
+//
+//     explicit host:port  >  CH_NATIVE_PORT  >  9000 + STACK_PORT_OFFSET
+//
+// `tools/stack.sh` derives CH_NATIVE_PORT as 9000 + STACK_PORT_OFFSET. The
+// host is 127.0.0.1 unless given. A malformed value is an error, never a
+// fallback to the default port.
+arrow::Result<ClickHouseL1Store::Config> resolveNativeConfig(
+    const std::optional<std::string>& explicitHostPort);
 
-// A fixture-backed store for CI: the replay-parity gate (docs §14.2) must run
-// with no service. Reads the same canonical batches out of Arrow IPC files and
-// honours the same Selection contract, including isComplete().
-class FixtureL1Store final : public IL1Store {
-public:
-  explicit FixtureL1Store(std::string dir);
-  ~FixtureL1Store() override;
-
-  std::string_view name() const noexcept override;      // "fixture-l1"
-  BackendCapabilities capabilities() const noexcept override;
-
-  std::unique_ptr<IBlockStream> select(const Selection& sel) override;
-  std::optional<CanonicalBatch> latestSnapshotAtOrBefore(
-      std::string_view symbol, std::int64_t tsNs) override;
-  bool isComplete(std::string_view symbol, TimeRange range) const override;
-  void insert(const CanonicalBatch& batch) override;
-  void flush() override;
-
-private:
-  struct Impl;
-  std::unique_ptr<Impl> impl_;
-};
-
-// Unknown kind is an error at startup, never a silent fallback: a deployment
-// that asked for the shared store and quietly got a fixture directory is worse
-// than one that refuses to boot.
-std::shared_ptr<IL1Store> makeL1Store(
-    std::string_view kind,
-    const std::unordered_map<std::string, std::string>& params);
-
-} // namespace krn::data
+}  // namespace krn::data
