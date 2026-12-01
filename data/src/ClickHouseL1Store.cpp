@@ -397,10 +397,10 @@ arrow::Status couldNotRun(const ClickHouseL1Store::Config& cfg, const std::excep
 class NativeBlockStream final : public IBlockStream {
  public:
   NativeBlockStream(std::unique_ptr<clickhouse::Client> client,
-                    std::shared_ptr<arrow::Schema> schema, RecordKind kind,
-                    ClickHouseL1Store::Config cfg)
-      : client_(std::move(client)), schema_(std::move(schema)), kind_(kind),
-        cfg_(std::move(cfg)) {}
+                    std::shared_ptr<arrow::Schema> schema, const ClickHouseL1Store& store,
+                    Selection sel)
+      : client_(std::move(client)), schema_(std::move(schema)), store_(store),
+        sel_(std::move(sel)), cfg_(store.config()) {}
 
   ~NativeBlockStream() override { cancel(); }
 
