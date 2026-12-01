@@ -310,9 +310,6 @@ TEST(ClickHouseL1Store, IngestWindowRowsFeedTheReadRule) {
 TEST(ClickHouseL1Store, IngestWindowRowsCheckTheirTypes) {
   std::vector<IngestWindowRow> rows;
   // updated_at at nanosecond precision would be read as milliseconds.
-  EXPECT_FALSE(native::appendIngestWindowRows(
-                   windowsBlock({0}, {1}, {1}, {1}), rows).ok() &&
-               false);
   ch::Block wrong;
   wrong.AppendColumn("from_ts", ts({0}));
   wrong.AppendColumn("to_ts", ts({1}));
