@@ -23,9 +23,10 @@ three NVDA days. It then measures two things against krn's B2:
      84k);
    - **wide graph: 1.26× krn** (22.6k against 18k).
 
-   Both sides are about one core per run. On the ClickHouse side, server CPU time
-   equals wall time per query. On the krn side, the whole process uses 1.2–1.4 CPU
-   seconds per wall second (§3).
+   ClickHouse uses one core per query: server CPU time equals wall time. krn step 3
+   drives the graph on a single ingress thread. Its whole process, which includes
+   the decode and steps 1, 2 and 5, uses 1.2–1.4 cores; step 3's own CPU time was
+   not measured separately (§3).
 2. **Speed, cheap algorithm.** ClickHouse's one-pass `stddevPop` / `varPop`
    (`default.sql`, `wide.sql`) is **7× krn on the default graph and 2.2× on the wide
    graph**. It buys that speed with accuracy:
@@ -40,8 +41,8 @@ three NVDA days. It then measures two things against krn's B2:
    range, count, and sum and mean of sizes. median is also bit-identical on every
    row. The order-dependent columns differ:
    - **Same-algorithm SQL.** stddev and variance of price agree with krn to 4e-11 and
-     8e-11 relative. Against an exact reference, krn is within 3.5e-14 and the SQL
-     within 1.1e-11.
+     8e-11 relative. Against an exact reference, krn is within 3.5e-14. The SQL is
+     4.2e-11 off at worst, on the rows where it differs most from krn.
    - **One-pass SQL.** stddev and variance of price agree with krn only to about 1e-6
      relative. One row is off by 100%: its 3-trade window is a single price, and the
      SQL returns 2.2e-6.
@@ -132,7 +133,8 @@ is the D1 point: a second implementation of an operator is a second set of answe
 - "old pin" is B2 step 3 at 1 pool thread from ENC-1641 (`b2-results-nvda.md`, engine
   `75a5616`, gated, 3–10 iterations).
 - "new pin" is engine `da161fc`, ENC-1750's binary at 1 pool thread, 3 iterations
-  after 1 warm-up, CPUs 2,3, under the lock and the gate. It was measured here for
+  after 1 warm-up, CPUs 2,3, under the lock. The load gate was checked before taking
+  the lock. It was measured here for
   10-27 only: 83,668 rows/s (default) and 18,150 (wide), within 0.4% / 1.0% of the
   old pin.
 
@@ -194,8 +196,15 @@ default ratio would be about 0.85–0.90×.
   - default graph: 27.4 s wall, 33.9 s user + 3.7 s sys;
   - wide graph: 139.4 s wall, 151.8 s user + 13.4 s sys.
 
-  So krn uses 1.2–1.4 cores, and the SQL ≤ 1.06. The ratios above are, if anything,
-  slightly generous to krn per core.
+  That gives 1.37 and 1.18 cores for the whole process, against ≤ 1.06 for the SQL.
+  The process figure includes the decode and steps 1, 2 and 5, and steps 1 and 2
+  use the pool thread beside ingress. So it does not give step 3's own core count,
+  which was not measured. Step 3 runs the graph on the ingress thread alone.
+  - The default krn CPU run started at 1-minute load 2.53, just over the gate: the
+    gate passed at 2.42, and the load rose while waiting on the lock.
+  - For 10-27 one-pass, `query_log` also holds earlier development runs. Medians
+    over every 10-27 query are 266 / 264 ms rather than 262 / 262. Every other cell
+    holds exactly its 14 grid queries.
 - **Different work shapes.** This is a yardstick, not a like-for-like race:
   - krn delivers every value to a terminal through the Dispatcher, as a callback, and
     writes the store;
@@ -254,7 +263,8 @@ itself is in the thousands. Relative to the values, they are 6e-14.
 
 **Which side is right where they differ.** For each row checked, a reference was
 computed with `math.fsum` (correctly rounded) over the row's 1000-row window. The rows
-were random, seeded with 1751. For stddev the reference is two-pass.
+are a random **sample**, seeded with 1751, so the maxima below are sample maxima, not
+worst cases. For stddev the reference is two-pass.
 
 | column | rows per day | krn max rel err | SQL stable max rel err | SQL one-pass max rel err |
 |---|---:|---|---|---|
@@ -264,8 +274,11 @@ were random, seeded with 1751. For stddev the reference is two-pass.
 
 **What the reference check shows:**
 - **stddev and variance of price.** krn is the accurate side, to within 3.5e-14.
-  - Stable SQL is within 1.1e-11 everywhere. It is exact (0) on all 24,678 windows
-    of 11-05 whose prices are all equal.
+  - Stable SQL is within 1.1e-11 on the random sample in the table above. It was also
+    checked on the rows where it differs most from krn, again in exact rational
+    arithmetic: 4.16e-11 on 11-05 rows 271,608 and 136,861, and 1.32e-11 on 10-29
+    row 155,482. krn is within 2.3e-14 on each of those rows. Stable SQL is exact (0)
+    on all 24,678 windows of 11-05 whose prices are all equal.
   - One-pass SQL's worst non-flat row is 11-05 row 67,780, where the window's range
     is 0.005. krn gives 0.00015803480629264735, the exact value. One-pass SQL gives
     0.00015800916296307549, 1.6e-4 relative off.
