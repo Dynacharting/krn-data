@@ -29,7 +29,9 @@
 #   KRN_SQL_MAX_LOAD      if set, a (graph, day) starts only once the 1-minute load
 #                         is below it, re-checked after taking KRN_SQL_LOCK; it
 #                         gives up (exit 2) after KRN_SQL_GATE_WAIT seconds
-#                         (default 3600). Checked at the START of a cell only: the
+#                         (default 3600). KRN_SQL_MAX_LOAD5 adds the same bound on
+#                         the 5-minute load (ENC-1641's gate is 2.5 / 4). Checked
+#                         at the START of a cell only: the
 #                         load printed after it is the record of what happened.
 #   KRN_B1_WORKSPACE, KRN_B1_CH_CPUS, KRN_B1_BENCH_CPU
 #                         exactly as run_b1.sh: the workspace root, the server's
@@ -105,8 +107,12 @@ echo "loadavg:   $(cat /proc/loadavg)  (start)"
 csvflag=(); [[ -n "${KRN_SQL_CSV:-}" ]] && csvflag=(--csv "$KRN_SQL_CSV")
 maxload="${KRN_SQL_MAX_LOAD:-}"
 gate_wait="${KRN_SQL_GATE_WAIT:-3600}"
+maxload5="${KRN_SQL_MAX_LOAD5:-}"
 load1() { cut -d' ' -f1 /proc/loadavg; }
-below() { awk -v l="$(load1)" -v m="$1" 'BEGIN { exit !(l < m) }'; }
+below() {
+  awk -v l="$(load1)" -v m="$1" -v l5="$(cut -d' ' -f2 /proc/loadavg)" -v m5="${maxload5:-1e9}" \
+    'BEGIN { exit !(l < m && l5 < m5) }'
+}
 
 # One cell: the gate (if any), then the binary, under the lock (if any). Runs in
 # a subshell so the lock is held only for the cell; fd 9 carries it.
@@ -126,7 +132,7 @@ cell() {
       if [[ -z "$maxload" ]] || below "$maxload"; then break; fi
       [[ -n "${KRN_SQL_LOCK:-}" ]] && flock -u 9   # load rose while waiting for the lock
     done
-    echo "## $g graph, NVDA $d — loadavg at start: $(cat /proc/loadavg)${maxload:+ (gate: 1-min < $maxload)}"
+    echo "## $g graph, NVDA $d — loadavg at start: $(cat /proc/loadavg)${maxload:+ (gate: 1-min < $maxload${maxload5:+, 5-min < $maxload5})}"
     STACK_PORT_OFFSET="$off" taskset -c "$bench_cpu" "$bin" \
       --sql "$here/sql_baseline/$g.sql" --day "$d" --host-data-dir "$data" \
       --cold-iters "${KRN_SQL_COLD_ITERS:-5}" --warm-iters "${KRN_SQL_WARM_ITERS:-7}" \
