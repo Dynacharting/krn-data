@@ -44,7 +44,11 @@ import argparse
 import os
 import sys
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError as e:  # exit 1 means "mismatch"; a missing numpy is "could not run"
+    print(f"compare_sql_krn: COULD NOT RUN: {e}", file=sys.stderr)
+    sys.exit(2)
 
 EXIT_OK, EXIT_FINDING, EXIT_COULD_NOT = 0, 1, 2
 DOUBLE_INDEX = 2  # std::variant<bool, int, double, ...> in krn StreamValue.hpp
