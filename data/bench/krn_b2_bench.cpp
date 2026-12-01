@@ -1007,6 +1007,10 @@ int main(int argc, char** argv) {
     } else return usage();
   }
   if (a.dbn.empty() || a.iterations < 1 || a.warmup < 0 || a.threads < 1) return usage();
+  // The diagnostics change what runs, so they never produce reference bytes or a verdict.
+  const bool diag = a.onlyStep != 0 || a.historyMax != 0;
+  if (a.onlyStep != 0 && a.onlyStep != 1 && a.onlyStep != 2 && a.onlyStep != 3 && a.onlyStep != 5) return usage();
+  if (a.historyMax < 0 || (diag && (!a.dumpDir.empty() || a.falsify != Falsify::None))) return usage();
 
   // The engine bootstrap Host::run performs (src/host/Host.cpp step 3).
   krn::registerBuiltinFunctions();
