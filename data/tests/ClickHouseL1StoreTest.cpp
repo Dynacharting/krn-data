@@ -326,6 +326,48 @@ TEST(ClickHouseL1Store, IngestWindowRowsCheckTheirTypes) {
   EXPECT_TRUE(native::appendIngestWindowRows(renamed, rows).IsInvalid());
 }
 
+TEST(ClickHouseL1Store, IncompleteVerdictsAreRefusedAsFindings) {
+  // The verdicts select() turns into refusals, built through THE rule from
+  // the rows the store would have selected.
+  std::vector<IngestWindowRow> rows;
+  ASSERT_TRUE(native::appendIngestWindowRows(
+                  windowsBlock({0, 100}, {100, 200}, {1, 0}, {1, 2}), rows).ok());
+  const TimeRange held{10, 90}, beyond{150, 300}, over{50, 150};
+  EXPECT_TRUE(completenessRefusal("NVDA", RecordKind::Trade, held,
+                                  isComplete(rows, held.fromNs, held.toNs)).ok());
+
+  auto never = completenessRefusal("NVDA", RecordKind::Trade, held,
+                                   isComplete(std::vector<IngestWindowRow>{}, 10, 90));
+  ASSERT_FALSE(never.ok());
+  EXPECT_TRUE(isFinding(never));
+  EXPECT_EQ(exitCodeFor(never), 1);
+  EXPECT_NE(never.message().find("never ingested"), std::string::npos) << never.message();
+
+  auto notCovered = completenessRefusal("NVDA", RecordKind::BookEvent, beyond,
+                                        isComplete(rows, beyond.fromNs, beyond.toNs));
+  ASSERT_FALSE(notCovered.ok());
+  EXPECT_TRUE(isFinding(notCovered));
+  EXPECT_NE(notCovered.message().find("book_events"), std::string::npos);
+  EXPECT_NE(notCovered.message().find("first uncovered [150, 300)"), std::string::npos)
+      << notCovered.message();
+
+  // Straddling the re-opened window: the gap starts where coverage stops.
+  auto straddle = completenessRefusal("NVDA", RecordKind::Trade, over,
+                                      isComplete(rows, over.fromNs, over.toNs));
+  ASSERT_FALSE(straddle.ok());
+  EXPECT_NE(straddle.message().find("first uncovered [100, 150)"), std::string::npos)
+      << straddle.message();
+
+  // Every recorded window re-opened: a re-ingest in flight.
+  std::vector<IngestWindowRow> inflight;
+  ASSERT_TRUE(native::appendIngestWindowRows(
+                  windowsBlock({0, 0}, {100, 100}, {1, 0}, {1, 2}), inflight).ok());
+  auto reopened = completenessRefusal("NVDA", RecordKind::Trade, held,
+                                      isComplete(inflight, held.fromNs, held.toNs));
+  ASSERT_FALSE(reopened.ok());
+  EXPECT_NE(reopened.message().find("re-ingest in flight"), std::string::npos);
+}
+
 // ---------------------------------------------------------------------------
 // Refusal order against a server that is not there (127.0.0.1:1 refuses).
 

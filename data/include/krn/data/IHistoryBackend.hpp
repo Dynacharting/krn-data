@@ -164,7 +164,10 @@ public:
   // READ. Rows ordered by (symbol, ts_event, provider_seq) — the physical
   // primary key, so no sort executes. Refuses (a finding, Verdict.hpp) unless
   // isComplete holds for every symbol of `sel`; refuses (Invalid) a malformed
-  // selection. Nothing is read before both checks pass.
+  // selection. Nothing is read before both checks pass. The stream asks
+  // isComplete again when it is exhausted and fails (a finding) rather than
+  // end if the answer changed during the read. A row L1 holds that is not
+  // canonical is a finding too. The stream must not outlive the store.
   virtual arrow::Result<std::unique_ptr<IBlockStream>> select(
       const Selection& sel) const = 0;
 };
@@ -220,6 +223,12 @@ public:
 private:
   Config cfg_;
 };
+
+// The refusal `select` returns for one (symbol, kind) whose verdict is not
+// complete: OK when `c.complete`, else a finding naming why (never ingested /
+// a re-ingest in flight / not covered) and the first uncovered interval.
+arrow::Status completenessRefusal(std::string_view symbol, RecordKind kind,
+                                  TimeRange range, const Completeness& c);
 
 // WHICH SERVER — the native-port twin of `ch::resolveTarget`'s precedence, for
 // the same safety reason (an offset worktree must reach its OWN server):
