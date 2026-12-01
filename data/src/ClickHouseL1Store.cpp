@@ -415,13 +415,38 @@ class NativeBlockStream final : public IBlockStream {
       }
       if (!block) {
         client_.reset();  // exhausted: the connection is done with
+        // RE-ASK THE RULE AT THE END (review finding 1). The check in
+        // select() ran on other connections before this query began; a
+        // re-ingest that wrote state=0 and dropped the partition in between
+        // would have handed this stream a short day; its state=0 row is still
+        // the newest one now, so the stream fails instead of ending short.
+        // RESIDUAL: a re-ingest that both starts AND finishes (state=0, drop,
+        // reload, state=1) inside one read is not seen; MergeTree reads the
+        // parts it pinned at query start. Closing that needs a version the
+        // read can pin, which krn.ingest_windows does not record.
+        for (const auto& symbol : sel_.symbols) {
+          auto c = store_.isComplete(symbol, sel_.kind, sel_.range);
+          if (!c.ok()) return fail(c.status());
+          if (auto refused = completenessRefusal(symbol, sel_.kind, sel_.range, *c);
+              !refused.ok()) {
+            return fail(asFinding(arrow::Status::Invalid(
+                "L1 changed while it was being read: ", refused.message())));
+          }
+        }
         break;
       }
       // Header, progress and totals packets arrive as zero-row blocks.
       if (block->GetRowCount() == 0) continue;
-      auto batch = native::blockToBatch(*block, schema_);
-      if (!batch.ok()) return fail(batch.status());
-      return std::optional<CanonicalBatch>{CanonicalBatch{kind_, *std::move(batch)}};
+      arrow::Result<std::shared_ptr<arrow::RecordBatch>> batch;
+      try {
+        batch = native::blockToBatch(*block, schema_);
+      } catch (const std::exception& e) {
+        return fail(arrow::Status::IOError("converting a native block: ", e.what()));
+      }
+      // Rows L1 holds that are not canonical are a finding about L1, the
+      // same verdict the canonical decoder gives them (review finding 3).
+      if (!batch.ok()) return fail(asFinding(batch.status()));
+      return std::optional<CanonicalBatch>{CanonicalBatch{sel_.kind, *std::move(batch)}};
     }
     return std::optional<CanonicalBatch>{};
   }
@@ -439,7 +464,8 @@ class NativeBlockStream final : public IBlockStream {
 
   std::unique_ptr<clickhouse::Client> client_;
   std::shared_ptr<arrow::Schema> schema_;
-  RecordKind kind_;
+  const ClickHouseL1Store& store_;  // the stream must not outlive its store
+  Selection sel_;
   ClickHouseL1Store::Config cfg_;
   arrow::Status err_;
 };
@@ -449,6 +475,24 @@ std::string formatRange(std::int64_t from, std::int64_t to) {
 }
 
 }  // namespace
+
+arrow::Status completenessRefusal(std::string_view symbol, RecordKind kind,
+                                  TimeRange range, const Completeness& c) {
+  if (c.complete) return arrow::Status::OK();
+  const auto k = l1KindName(kind);
+  const std::string why =
+      c.resolved == 0 ? "nothing is recorded for it (never ingested)"
+      : c.survived == 0
+          ? "no recorded window is complete (a re-ingest in flight, or failed)"
+          : "the complete windows recorded for it do not cover the range";
+  return asFinding(arrow::Status::Invalid(
+      "L1 is not complete for ", std::string(symbol), " / ",
+      k ? std::string(*k) : std::string("?"), " over ",
+      formatRange(range.fromNs, range.toNs), ": ", why,
+      c.gap ? "; first uncovered " + formatRange(c.gap->fromNs, c.gap->toNs)
+            : std::string{},
+      " (data-layer D11: an incomplete window fails, never a short answer)"));
+}
 
 ClickHouseL1Store::ClickHouseL1Store(Config cfg) : cfg_(std::move(cfg)) {}
 ClickHouseL1Store::~ClickHouseL1Store() = default;
@@ -497,20 +541,7 @@ arrow::Result<std::unique_ptr<IBlockStream>> ClickHouseL1Store::select(
   // the whole range before a row is read.
   for (const auto& symbol : sel.symbols) {
     ARROW_ASSIGN_OR_RAISE(auto c, isComplete(symbol, sel.kind, sel.range));
-    if (!c.complete) {
-      std::string why = c.resolved == 0
-                            ? "nothing is recorded for it (never ingested)"
-                            : (c.survived == 0 ? "no recorded window is complete "
-                                                 "(a re-ingest in flight, or failed)"
-                                               : "the complete windows recorded for it "
-                                                 "do not cover the range");
-      return asFinding(arrow::Status::Invalid(
-          "L1 is not complete for ", symbol, " / ", *l1KindName(sel.kind), " over ",
-          formatRange(sel.range.fromNs, sel.range.toNs), ": ", why,
-          c.gap ? "; first uncovered " + formatRange(c.gap->fromNs, c.gap->toNs)
-                : std::string{},
-          " (data-layer D11: an incomplete window fails, never a short answer)"));
-    }
+    ARROW_RETURN_NOT_OK(completenessRefusal(symbol, sel.kind, sel.range, c));
   }
 
   std::unique_ptr<clickhouse::Client> client;
@@ -521,7 +552,7 @@ arrow::Result<std::unique_ptr<IBlockStream>> ClickHouseL1Store::select(
     return couldNotRun(cfg_, e);
   }
   return std::unique_ptr<IBlockStream>(
-      new NativeBlockStream(std::move(client), std::move(schema), sel.kind, cfg_));
+      new NativeBlockStream(std::move(client), std::move(schema), *this, sel));
 }
 
 // ===========================================================================
