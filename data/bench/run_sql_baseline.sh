@@ -17,7 +17,9 @@
 #   STACK_PORT_OFFSET     selects the server, as run_b1.sh
 #   KRN_SQL_DAYS          days to run (default "2026-10-27 2026-10-29 2026-11-05",
 #                         B2's NVDA days, ENC-1641)
-#   KRN_SQL_GRAPHS        graphs to run (default "default wide")
+#   KRN_SQL_GRAPHS        graphs to run, by sql_baseline/<name>.sql (default
+#                         "default wide"; "default-stable wide-stable" are the
+#                         same-algorithm variants: two-pass stddev/variance, as krn)
 #   KRN_SQL_COLD_ITERS / KRN_SQL_WARM_ITERS   timed runs per cell (default 5 / 7;
 #                         at least 3, the binary refuses fewer)
 #   KRN_SQL_WARMUP_ITERS  untimed runs before the warm cell (default 1)
@@ -39,8 +41,8 @@
 #
 # CONFOUND CONTROL (data-layer D13), the same apparatus as run_b1.sh:
 #   - cores: every server thread pinned to KRN_B1_CH_CPUS, the client to
-#     KRN_B1_BENCH_CPU, both read back and printed; the server's affinity is
-#     restored to every CPU on exit.
+#     KRN_B1_BENCH_CPU, both read back and printed; each server process's original
+#     affinity is restored on exit.
 #   - memory: krn_sql_baseline reads max_server_memory_usage / max_memory_usage
 #     back and proves the per-query cap binding (a raise and a 0 are refused);
 #     otherwise it exits 1 before running anything, and so does this script.
@@ -87,7 +89,11 @@ pid=$(podman inspect -f '{{.State.Pid}}' "$ctr" 2>/dev/null)
 [[ -n "$pid" && "$pid" != 0 ]] || { echo "run_sql_baseline.sh: container $ctr is not running" >&2; exit 2; }
 
 pids=$(ps -o pid= --ppid "$pid"; echo "$pid")
-restore() { for p in $pids; do taskset -a -p -c 0-"$(( $(nproc --all) - 1 ))" "$p" >/dev/null 2>&1; done; }
+# Restore each process's ORIGINAL affinity on exit (not "all CPUs": someone else may
+# have set it).
+declare -A orig
+for p in $pids; do orig[$p]=$(taskset -p -c "$p" | sed 's/.*: //'); done
+restore() { for p in $pids; do taskset -a -p -c "${orig[$p]}" "$p" >/dev/null 2>&1; done; }
 trap restore EXIT
 for p in $pids; do
   taskset -a -p -c "$ch_cpus" "$p" >/dev/null \

@@ -18,10 +18,11 @@
 // rows / that time, the same rows B2 drives through krn.
 //
 // CORRECTNESS, untimed, before any timing:
-//   - the D13 caps are READ BACK from the server and must be in force: both
-//     max_server_memory_usage and max_memory_usage non-zero, and max_memory_usage
-//     BINDING (a client raising it, and a client setting it to 0 = unlimited, must
-//     both be refused). Otherwise exit 1 and run nothing.
+//   - the D13 caps are READ BACK from the server and must be in force:
+//     max_server_memory_usage configured (below the ratio x RAM default the server
+//     reports when it has none), max_memory_usage non-zero and BINDING (a client
+//     raising it, and a client setting it to 0 = unlimited, must both be refused
+//     with SETTING_CONSTRAINT_VIOLATION). Otherwise exit 1 and run nothing.
 //   - a reference pass: the column names and types are checked (ts_ns Int64, the
 //     rest Float64), the row count must equal a plain count() of the day, and each
 //     column's hash is recorded. `--dump-dir` writes the reference columns as raw
@@ -224,10 +225,25 @@ void requireCaps(clickhouse::Client& ctl) {
       ctl, "SELECT value FROM system.server_settings WHERE name = 'max_server_memory_usage'"));
   const auto queryMem = std::stoull(selectOne(
       ctl, "SELECT value FROM system.settings WHERE name = 'max_memory_usage'"));
+  // server_settings reports the EFFECTIVE server cap: an unconfigured server shows
+  // max_server_memory_usage_to_ram_ratio x RAM (0.9 by default), never 0. So "is
+  // there a server cap" means "is it below what the ratio alone would give".
+  const double ratio = std::stod(selectOne(
+      ctl, "SELECT value FROM system.server_settings WHERE name = 'max_server_memory_usage_to_ram_ratio'"));
+  const double ram = std::stod(selectOne(
+      ctl, "SELECT toString(value) FROM system.asynchronous_metrics WHERE metric = 'OSMemoryTotal'"));
+  const double derived = ratio * ram;
   std::cout << "caps (read back): max_server_memory_usage=" << serverMem
-            << " max_memory_usage=" << queryMem << "\n";
+            << " max_memory_usage=" << queryMem << " (ratio-derived server default "
+            << static_cast<unsigned long long>(derived) << " = " << ratio << " x OSMemoryTotal "
+            << static_cast<unsigned long long>(ram) << ")\n";
   if (serverMem == 0 || queryMem == 0)
     throw Finding("a ClickHouse memory cap is 0 (unlimited); SPEC D13 refuses the run. "
+                  "Use a server from `tools/stack.sh up clickhouse` (doctor shows the caps)");
+  if (static_cast<double>(serverMem) >= 0.99 * derived)
+    throw Finding("max_server_memory_usage is the ratio-derived default (" +
+                  std::to_string(serverMem) + " ~ " + std::to_string(ratio) +
+                  " x RAM), i.e. no server cap is configured; SPEC D13 refuses the run. "
                   "Use a server from `tools/stack.sh up clickhouse` (doctor shows the caps)");
   // A cap a client can lift is not a cap. Both evasions must be refused.
   const std::vector<std::pair<std::string, std::string>> probes = {
@@ -235,10 +251,16 @@ void requireCaps(clickhouse::Client& ctl) {
       {"0 (unlimited)", "0"},
   };
   for (const auto& [what, v] : probes) {
+    // Only SETTING_CONSTRAINT_VIOLATION (452) counts as "refused by the cap"; any
+    // other server error means the probe proved nothing.
+    constexpr int kSettingConstraintViolation = 452;
     bool refused = false;
     try {
       selectStrings(ctl, "SELECT toString(1) SETTINGS max_memory_usage = " + v);
-    } catch (const clickhouse::ServerException&) {
+    } catch (const clickhouse::ServerException& e) {
+      if (e.GetCode() != kSettingConstraintViolation)
+        throw CouldNotRun("the max_memory_usage = " + v + " probe failed with server error " +
+                          std::to_string(e.GetCode()) + ", not 452: " + e.what());
       refused = true;
     }
     std::cout << "  max_memory_usage = " << v << " (" << what << "): "

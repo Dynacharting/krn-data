@@ -88,14 +88,16 @@ def load_sql(d):
     return cols
 
 
-def ulp_distance(a, b):
-    """Distance in representable doubles; both finite, same sign assumed per element."""
-    ia = a.view("<i8").astype(np.int64)
-    ib = b.view("<i8").astype(np.int64)
-    # map to a monotonic integer line
-    ia = np.where(ia < 0, np.int64(-0x8000000000000000) - ia, ia)
-    ib = np.where(ib < 0, np.int64(-0x8000000000000000) - ib, ib)
-    return np.abs(ia.astype(np.float64) - ib.astype(np.float64))
+def max_ulp_distance(a, b):
+    """Largest distance in representable doubles, exact (Python ints: a float64
+    subtraction of 2^62-sized bit patterns would round every distance to 1024s)."""
+    ia = a.view("<i8")
+    ib = b.view("<i8")
+    # map the sign-magnitude bit patterns onto one monotonic integer line
+    ka = np.where(ia < 0, np.int64(-0x8000000000000000) - ia, ia)
+    kb = np.where(ib < 0, np.int64(-0x8000000000000000) - ib, ib)
+    idx = np.flatnonzero(ka != kb)
+    return max((abs(int(ka[i]) - int(kb[i])) for i in idx), default=0)
 
 
 def compare(name, k, s, ts, gated):
@@ -110,7 +112,7 @@ def compare(name, k, s, ts, gated):
     rel = np.divide(diff, denom, out=np.zeros_like(diff), where=denom > 0)
     out["max_abs"] = float(diff.max()) if len(k) else 0.0
     out["max_rel"] = float(rel.max()) if len(k) else 0.0
-    out["max_ulp"] = float(ulp_distance(k, s).max()) if len(k) else 0.0
+    out["max_ulp"] = max_ulp_distance(k, s)
     bad = np.flatnonzero(~same)[:5]
     out["first"] = [(int(i), int(ts[i]), float(k[i]), float(s[i]), float(diff[i])) for i in bad]
     return out
