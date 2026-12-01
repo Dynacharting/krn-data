@@ -124,9 +124,9 @@ new-pin grid supersedes both krn columns once it lands.
 **Reading the table:**
 - **Noise.** No row needed a rerun. Every p10–p90 spread is within 5% of its
   median, and every cell started under the gate.
-- **Cold ≈ warm.** At ~1 MB of compressed column data per day, reading the parts is
-  negligible against the window computation.
-- **Time to first block.** The first block arrives at 98–99% of the query time (for
+- **Cold ≈ warm** (within 2.5%). Reading the parts is negligible against the window
+  computation.
+- **Time to first block.** The first block arrives at 98–99.7% of the query time (for
   example 266.9 ms of 272 ms; `sql-grid.txt`). The window is computed before
   anything streams, so a chart would see nothing until the end.
 - **The SQL used one core.** `system.query_log` on the shared server, all runs of
@@ -136,6 +136,9 @@ new-pin grid supersedes both krn columns once it lands.
   |---|---:|---:|---:|
   | default | 155,905 / 176,160 / 959,298 | 266 / 299 / 1,573 | 267 / 298 / 1,661 |
   | wide | 176,160 / 959,298 | 4,429 / 23,955 | 4,419 / 24,103 |
+
+  10-27 wide is left out of that table because its query-log rows mix in the
+  no-median diagnostic below.
 
   CPU time ≈ wall time, so ClickHouse's 12 pinned CPUs bought nothing: a window over
   one ordered frame runs on one thread. krn step 3 is also one thread. So the ratio
