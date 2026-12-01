@@ -1,0 +1,34 @@
+-- The CXX compiler identification is GNU 16.2.1
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- krn: consumed by KRN_DATA — engine library targets only
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- OpenSSL found: 3.5.9 — wss:// feed support enabled
+CMake Warning (dev) at build/_deps/krn-src/CMakeLists.txt:144 (find_package):
+  Policy CMP0167 is not set: The FindBoost module is removed.  Run "cmake
+  --help-policy CMP0167" for policy details.  Use the cmake_policy command to
+  set the policy and suppress this warning.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+-- Found Boost: /usr/include
+-- RapidJSON include dir: /usr/include
+-- krn-data: engine pinned at 75a5616d7574961a88bdb8496118b0756343aaf3 (fetched HEAD 75a5616d7574961a88bdb8496118b0756343aaf3)
+-- krn-data: engine targets [krn_engine;krn_host;krn_plugin_reference]
+-- krn-data: krn_engine: 103 SOURCES, all under /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1771-krn-data/build/_deps/krn-src
+-- krn-data: krn_host: 2 SOURCES, all under /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1771-krn-data/build/_deps/krn-src
+-- krn-data: krn_plugin_reference: 6 SOURCES, all under /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1771-krn-data/build/_deps/krn-src
+-- The C compiler identification is GNU 16.2.1
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Found Python3: /usr/bin/python3.14 (found version "3.14.10") found components: Interpreter
+-- Found Python3: /home/ndrandal/.local/bin/python3.12 (found version "3.12.16") found components: Interpreter
+-- krn_data: no installed Arrow (find_package(Arrow CONFIG) failed) — building 23.0.1 from source. This is the long pole in a cold configure; see docs/data-layer.md §15.
