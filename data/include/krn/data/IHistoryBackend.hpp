@@ -82,6 +82,7 @@
 #include <vector>
 
 #include "krn/data/IngestWindows.hpp"
+#include "krn/data/Schema.hpp"
 #include "krn/data/TickRecord.hpp"
 
 namespace krn::data {
@@ -194,7 +195,7 @@ public:
   struct Config {
     std::string   host = "127.0.0.1";
     std::uint16_t port = 9000;
-    std::string   database{kL1DatabaseName};
+    std::string   database{kL1Database};
     std::string   user = "default";
     std::string   password;              // from env; never from an INI file
     // `max_block_size` per select. ClickHouse 25.3 does not split a MergeTree
@@ -203,7 +204,6 @@ public:
     // How `host`/`port` were chosen, for the startup log. Set by
     // resolveNativeConfig; free text otherwise.
     std::string   how;
-    static constexpr std::string_view kL1DatabaseName = "krn";
   };
 
   explicit ClickHouseL1Store(Config cfg);
