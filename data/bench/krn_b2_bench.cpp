@@ -710,12 +710,63 @@ struct Args {
   int         warmup = 3;
   unsigned    threads = std::thread::hardware_concurrency();
   Falsify     falsify = Falsify::None;
+  std::string dumpDir;  // ENC-1750: keep the reference bytes (outside timing)
 };
+
+// ENC-1750 — write the reference (step 1, first measured iteration) to `dir`,
+// after every timed iteration has run, so it never touches a timed region.
+//   <name>.bin   the exact bytes the terminal captured and the comparison hashes
+//   <name>.tsv   one row per delivery: seq, bucketStartMs, value (%a, then %.17g)
+//   store.bin    the sorted AtomicStore snapshot the comparison uses
+//   MANIFEST.tsv terminal, deliveries, bytes, FNV-1a-64 of the .bin
+// A row-aligned comparison (ENC-1751's SQL values) joins on `seq` per terminal.
+bool dumpReference(const std::string& dir, const RunOutput& ref) {
+  const auto fnv64 = [](const std::string& s) {
+    std::uint64_t h = 1469598103934665603ULL;
+    for (unsigned char c : s) { h ^= c; h *= 1099511628211ULL; }
+    return h;
+  };
+  using Bucket = decltype(StreamValue{}.bucketStartMs);
+  std::ofstream man(dir + "/MANIFEST.tsv");
+  if (!man) { std::fprintf(stderr, "krn_b2_bench: cannot write %s/MANIFEST.tsv\n", dir.c_str()); return false; }
+  man << "file\tdeliveries\tbytes\tfnv1a64\n";
+  for (std::size_t q = 0; q < ref.perRequest.size(); ++q) {
+    const auto& c = ref.perRequest[q];
+    const std::string base = dir + "/" + requests()[q].name;
+    std::ofstream bin(base + ".bin", std::ios::binary);
+    bin.write(c.bytes.data(), static_cast<std::streamsize>(c.bytes.size()));
+    std::ofstream tsv(base + ".tsv");
+    tsv << "seq\tbucketStartMs\tvalue_hex\tvalue\n";
+    for (std::size_t i = 0; i < c.offsets.size(); ++i) {
+      const std::size_t end = i + 1 < c.offsets.size() ? c.offsets[i + 1] : c.bytes.size();
+      Bucket b{};
+      std::memcpy(&b, c.bytes.data() + end - sizeof b, sizeof b);
+      tsv << i << '\t' << b << '\t';
+      if (const double* d = std::get_if<double>(&c.values[i])) {
+        char h[64], g[64];
+        std::snprintf(h, sizeof h, "%a", *d);
+        std::snprintf(g, sizeof g, "%.17g", *d);
+        tsv << h << '\t' << g << '\n';
+      } else {
+        tsv << "-\t" << render(c.values[i]) << '\n';
+      }
+    }
+    if (!bin || !tsv) { std::fprintf(stderr, "krn_b2_bench: cannot write %s\n", base.c_str()); return false; }
+    man << requests()[q].name << ".bin\t" << c.offsets.size() << '\t' << c.bytes.size() << '\t'
+        << std::hex << fnv64(c.bytes) << std::dec << '\n';
+  }
+  std::ofstream st(dir + "/store.bin", std::ios::binary);
+  st.write(ref.storeBytes.data(), static_cast<std::streamsize>(ref.storeBytes.size()));
+  man << "store.bin\t" << ref.storeEntries << '\t' << ref.storeBytes.size() << '\t'
+      << std::hex << fnv64(ref.storeBytes) << std::dec << '\n';
+  return static_cast<bool>(st) && static_cast<bool>(man);
+}
 
 int usage() {
   std::cerr <<
       "usage: krn_b2_bench --dbn <trades.dbn|mbo.dbn> [--iterations N] [--warmup W] [--threads T]\n"
       "                    [--falsify=ulp|drop|swap|store|readkey] [--graph=default|wide]\n"
+      "                    [--dump-dir DIR]  (ENC-1750: write step 1's reference bytes to DIR)\n"
       "  exit 0: every iteration of every step byte-identical to step 1\n"
       "  exit 1: a mismatch (a finding)\n"
       "  exit 2: could not run\n";
@@ -874,6 +925,14 @@ int measure(const Args& a, const Sample& sample, const std::vector<Rec>& all,
   }
   std::printf(" deliveries (%zu total), %zu store entries, %zu of them declared pull reads\n\n",
               deliveries, reference.storeEntries, reference.readKeys);
+  if (!a.dumpDir.empty()) {
+    if (a.falsify != Falsify::None) {
+      std::fprintf(stderr, "krn_b2_bench: --dump-dir with --falsify refused (the reference is unmutated, but keep the runs apart)\n");
+      return kExitCouldNot;
+    }
+    if (!dumpReference(a.dumpDir, reference)) return kExitCouldNot;
+    std::printf("  dumped        : reference bytes to %s (MANIFEST.tsv)\n\n", a.dumpDir.c_str());
+  }
 
   std::printf("| step | path | rows/iter | iters | median rows/s | p10 rows/s | p90 rows/s | median us/row | vs step 1 |\n");
   std::printf("|---|---|---:|---:|---:|---:|---:|---:|---:|\n");
@@ -923,6 +982,7 @@ int main(int argc, char** argv) {
     else if (const char* v2 = val("--iterations")) a.iterations = std::atoi(v2);
     else if (const char* v3 = val("--warmup")) a.warmup = std::atoi(v3);
     else if (const char* v4 = val("--threads")) a.threads = static_cast<unsigned>(std::atoi(v4));
+    else if (const char* v6 = val("--dump-dir")) a.dumpDir = v6;
     else if (const char* g = val("--graph")) {
       const std::string k = g;
       if (k == "wide") gWideGraph = true;
