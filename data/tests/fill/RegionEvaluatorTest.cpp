@@ -310,21 +310,73 @@ TEST_F(RegionEvaluatorTest, AReportingNodeColdToTheRunStartAnswersPerBucket) {
 // The warm/cold bit (ENC-1901, krn ENC-1839, M4)
 // ---------------------------------------------------------------------------
 //
+// Only the bit can see these buckets: FillTestColdFirst emits its first
+// `warmValues` outputs cold and neither reports nor declares history, so the
+// ledger at the lower edge is satisfied as soon as the planned record count is.
+std::string coldFirst(std::uint64_t n) {
+  return R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":)" +
+         std::to_string(n) + "}]}";
+}
+
+TEST_F(RegionEvaluatorTest, AColdRegionBucketWidensByAWholeWindowUntilWarm) {
+  store({{0, 10}, {10, 20}, {20, 30}});
+  // No span: the replay starts at 25m with no record, short of the planned
+  // count, so the ledger widens to 20m (300 values, warm by the ledger). Then
+  // minute 25's outputs are values 301..360, cold (the first 400 are): the
+  // bucket is cold, and the start moves back to 10m (900 values), warm.
+  auto r = eval(coldFirst(400), {time(at(25), at(26) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  ASSERT_FALSE(r->unfillable) << (r->refusals.empty() ? "" : r->refusals.front());
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{25}));
+  EXPECT_EQ(r->records.size(), 60u);
+  for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
+  EXPECT_EQ(r->stats.widenings, 2u) << "one for the ledger's count, one for the cold bucket";
+  EXPECT_EQ(r->stats.engines, 3u);
+  EXPECT_TRUE(r->notIngested.empty());
+}
+
+TEST_F(RegionEvaluatorTest, ABucketStillColdWhenTheDataRunsOutIsNotIngested) {
+  store({{0, 10}});
+  // Widened to the run's start (0), the node has seen 180 values before
+  // minute 3, and its 400th is in minute 6: minutes 3..6 hold cold outputs
+  // and nothing earlier is ingested. They are no data (D-p), never empty,
+  // and none of their outputs is returned, the warm ones in minute 6
+  // included. Minutes 7 and 8 are answered.
+  auto r = eval(coldFirst(400), {time(at(3), at(9) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  ASSERT_FALSE(r->unfillable) << (r->refusals.empty() ? "" : r->refusals.front());
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{7, 8}));
+  EXPECT_EQ(r->records.size(), 120u);
+  for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(3), at(7) - 1}));
+  EXPECT_EQ(r->stats.widenings, 1u) << "the ledger's count; then out of data";
+}
+
+TEST_F(RegionEvaluatorTest, AColdBucketInsideTheRegionSplitsTheComputedSpan) {
+  // The tail of the region warm, the head cold: records 7..8, and the marker
+  // ends exactly where the first warm bucket starts.
+  store({{0, 10}});
+  auto r = eval(coldFirst(400), {time(at(5), at(9) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{7, 8}));
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(5), at(7) - 1}));
+}
+
 // The default 1-minute OHLC shape of the ENC-1792 demo (window, then Pack on
-// bucket close). Its Pack reports warm at once (onBucketClose carries nothing
-// between buckets), so the ledger is satisfied at the lower edge and only the
-// outputs' bits can say that the window's FIRST bucket is cold.
+// bucket close). With no record in the minute before the region, the window's
+// first bucket would be the region's first: the ledger's planned record count
+// widens it here (the bit agrees), and the widened answer is the one computed
+// from all the history at once.
 std::string windowThenPack() {
   return R"({"streamKey":"FILL","field":"lastPrice","emit":"onBucketClose","pipeline":[{"type":"Let","bindings":{"w":{"type":"TumblingWindow","periodMs":60000}},"body":{"type":"Pack","fields":{)"
          R"("o":{"type":"Chain","stages":[{"type":"Ref","name":"w"},{"type":"VectorReducer","fn":"first"}]},)"
          R"("c":{"type":"Chain","stages":[{"type":"Ref","name":"w"},{"type":"VectorReducer","fn":"last"}]}}}}]})";
 }
 
-TEST_F(RegionEvaluatorTest, AColdRegionBucketWidensByAWholeWindowUntilWarm) {
-  // Recorded [0, 30m) as three windows; no trade in [19m, 20m). The planned
-  // start (one window period before 20m) replays no row, so the window's
-  // first bucket is minute 20, in the region: cold. The start moves back to
-  // the window holding 19m (10m), and minute 20 is then warm.
+TEST_F(RegionEvaluatorTest, TheDemoOhlcShapeWidenedEqualsAllTheHistory) {
+  // Recorded [0, 30m) as three windows; no trade in [19m, 20m).
   WindowedL1Store& s = store({});
   s.windows = {Interval{at(0), at(10)}, Interval{at(10), at(20)}, Interval{at(20), at(30)}};
   s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(19)));
@@ -335,29 +387,23 @@ TEST_F(RegionEvaluatorTest, AColdRegionBucketWidensByAWholeWindowUntilWarm) {
   EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{20, 21, 22}));
   EXPECT_TRUE(r->notIngested.empty());
   EXPECT_EQ(r->stats.widenings, 1u);
-  EXPECT_EQ(r->stats.engines, 2u) << "the cold attempt and the widened one";
   for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
   FillRequest fr;
   fr.reqId = "w";
   const auto widened = encodeFillReply(fr, *r, 1000);
 
-  // The same region evaluated from all the history at once (one window, the
-  // live shape): the same reply, byte for byte.
   WindowedL1Store& s2 = store({});
   s2.windows = {Interval{at(0), at(30)}};
   s2.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(19)));
   s2.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(20), at(30)));
   auto full = eval(windowThenPack(), {time(at(20), at(23) - 1)});
   ASSERT_TRUE(full.ok()) << full.status().ToString();
-  EXPECT_EQ(minutes(*full), (std::set<std::int64_t>{20, 21, 22}));
-  EXPECT_EQ(encodeFillReply(fr, *full, 1000), widened);
+  EXPECT_EQ(encodeFillReply(fr, *full, 1000), widened) << "byte for byte";
 }
 
-TEST_F(RegionEvaluatorTest, ABucketStillColdWhenTheDataRunsOutIsNotIngested) {
-  // Recorded [0, 30m) but no trade before 20m: widening back to the run's
-  // start reaches no earlier row, so minute 20 stays the window's first
-  // bucket. It is no data (D-p), never empty, and none of its outputs is
-  // returned; the rest of the region is answered.
+TEST_F(RegionEvaluatorTest, TheDemoOhlcShapeColdToTheRunStartIsNotIngested) {
+  // Recorded [0, 30m) but no trade before 20m: minute 20 is the window's
+  // first bucket however far back the replay starts. No data, not empty.
   WindowedL1Store& s = store({});
   s.windows = {Interval{at(0), at(30)}};
   s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(20), at(30)));
@@ -367,7 +413,6 @@ TEST_F(RegionEvaluatorTest, ABucketStillColdWhenTheDataRunsOutIsNotIngested) {
   EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{21, 22}));
   ASSERT_EQ(r->notIngested.size(), 1u);
   EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(20), at(21) - 1}));
-  EXPECT_EQ(r->stats.widenings, 1u) << "back to the run's start, then out of data";
   for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
 }
 
