@@ -136,8 +136,35 @@ arrow::Status advance(Cursor<Rec>& c, RecordKind kind, SymbolTable& symbols,
   return arrow::Status::OK();
 }
 
+// THE ORDER INSIDE ONE VENUE MESSAGE. L1's ORDER BY (symbol, ts_event,
+// provider_seq) does not order the rows of one message, and ClickHouse returns
+// sort-key ties in whatever order its parts and read threads produce, so the
+// same query can hand them back differently on two runs. The adapter keeps
+// record order within an action rank (two Adds, a T/F pairing at one price
+// and size), so that would make the replay depend on the read. Every row of a
+// message is therefore put in an order defined by its own content before the
+// adapter sees it: a total order over every canonical column, identical
+// whatever order the store returned the rows in.
+auto contentKey(const TickRecord& r) {
+  const RecordHeader& h = r.header;
+  return std::make_tuple(static_cast<int>(r.kind), r.price, r.size,
+                         static_cast<int>(r.aggressor), r.bookNeutral, r.tradeId, r.bidPx,
+                         r.askPx, r.bidSz, r.askSz, r.bidCt, r.askCt, r.flags, h.tsRecvNs,
+                         h.sessionId, h.venueId, h.instrumentId);
+}
+auto contentKey(const BookRecord& r) {
+  const RecordHeader& h = r.header;
+  return std::make_tuple(static_cast<int>(r.action), static_cast<int>(r.side),
+                         static_cast<int>(r.aggressor), r.price, r.size, r.orderId,
+                         r.priority, r.depth, r.epoch, r.flags, h.tsRecvNs, h.sessionId,
+                         h.venueId, h.instrumentId);
+}
+
 // The k-way merge. `emit` takes each row in (ts_event, provider_seq) order,
-// ties to the earlier cursor.
+// ties across symbols to the earlier cursor, and within one symbol's
+// (ts_event, provider_seq) in content order (above). A message's rows are
+// taken from their cursor together, across batch boundaries, so they reach
+// the adapter adjacent.
 template <typename Rec, typename Emit>
 arrow::Status mergeRows(std::vector<Cursor<Rec>>& cursors, RecordKind kind,
                         SymbolTable& symbols, SymbolTable& venues, ReplayStats& st,
@@ -145,6 +172,7 @@ arrow::Status mergeRows(std::vector<Cursor<Rec>>& cursors, RecordKind kind,
   for (auto& c : cursors) {
     ARROW_RETURN_NOT_OK(advance(c, kind, symbols, venues, st.batches));
   }
+  std::vector<Rec> group;
   for (;;) {
     Cursor<Rec>* best = nullptr;
     for (auto& c : cursors) {
@@ -158,13 +186,26 @@ arrow::Status mergeRows(std::vector<Cursor<Rec>>& cursors, RecordKind kind,
       }
     }
     if (!best) return arrow::Status::OK();
-    const Rec& r = best->rows[best->at];
-    if (st.rows == 0) st.firstTsEventNs = headerOf(r).tsEventNs;
-    st.lastTsEventNs = headerOf(r).tsEventNs;
-    ++st.rows;
-    emit(r);
-    ++best->at;
-    ARROW_RETURN_NOT_OK(advance(*best, kind, symbols, venues, st.batches));
+    group.clear();
+    const std::int64_t ts  = headerOf(best->rows[best->at]).tsEventNs;
+    const std::uint64_t sq = headerOf(best->rows[best->at]).providerSeq;
+    while (!best->done) {
+      const Rec& r = best->rows[best->at];
+      if (headerOf(r).tsEventNs != ts || headerOf(r).providerSeq != sq) break;
+      group.push_back(r);
+      ++best->at;
+      ARROW_RETURN_NOT_OK(advance(*best, kind, symbols, venues, st.batches));
+    }
+    if (group.size() > 1) {
+      std::sort(group.begin(), group.end(),
+                [](const Rec& a, const Rec& b) { return contentKey(a) < contentKey(b); });
+    }
+    if (st.rows == 0) st.firstTsEventNs = ts;
+    st.lastTsEventNs = ts;
+    for (const Rec& r : group) {
+      ++st.rows;
+      emit(r);
+    }
   }
 }
 
