@@ -294,3 +294,113 @@ In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-histo
 [ 54%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Filter.cpp.o
 [ 54%] Built target arrow_array
 [ 54%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_boolean.cc.o
+[ 54%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_dictionary.cc.o
+[ 54%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/GroupSplit.cpp.o
+[ 54%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/io_util.cc.o
+[ 54%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/map.cpp.o
+[ 54%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Interval.cpp.o
+[ 55%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/string.cpp.o
+[ 55%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Listener.cpp.o
+[ 56%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Pack.cpp.o
+In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/Interval.hpp:9,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/Interval.cpp:1:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp: In member function ‘std::function<void()> krn::eventtime::BucketSampler::onClock(const std::shared_ptr<krn::INode>&, bool, int64_t, std::string&, bool*)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp:114:37: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  114 |                       bucketEventNs_};
+      |                                     ^
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp: In member function ‘std::function<void()> krn::eventtime::BucketSampler::onLate(const std::shared_ptr<krn::INode>&, bool, int64_t, std::string&, bool*)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp:215:38: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  215 |                           eventTimeNs};
+      |                                      ^
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp: In member function ‘void krn::eventtime::BucketSampler::resample(const std::shared_ptr<krn::INode>&, int64_t, std::optional<long int>, std::string&)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp:281:31: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  281 |                         lastNs};
+      |                               ^
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp:288:38: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  288 |                        bucketEventNs_};
+      |                                      ^
+[ 56%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_extension.cc.o
+[ 56%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/tuple.cpp.o
+[ 56%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/list_util.cc.o
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/Pack.cpp: In member function ‘virtual void krn::Pack::onPortValue(std::size_t, const krn::StreamValue&)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/Pack.cpp:151:54: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  151 |                                        sv.eventTimeNs});
+      |                                                      ^
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/Pack.cpp:157:54: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  157 |                                        sv.eventTimeNs});
+      |                                                      ^
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/Pack.cpp:173:74: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  173 |                                                       : st.keyEventNs[*k]});
+      |                                                                          ^
+[ 56%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/logger.cc.o
+[ 56%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/time.cpp.o
+[ 57%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/logging.cc.o
+[ 57%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/uuid.cpp.o
+[ 57%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Responder.cpp.o
+[ 58%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/itemview.cpp.o
+[ 58%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/key_value_metadata.cc.o
+[ 58%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/types/type_parser.cpp.o
+[ 59%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_internal.cc.o
+[ 59%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_nested.cc.o
+[ 59%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Switch.cpp.o
+[ 59%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_numeric.cc.o
+[ 59%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_string.cc.o
+[ 59%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/types/types.cpp.o
+[ 59%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/math_internal.cc.o
+[ 59%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/block.cpp.o
+[ 59%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/memory.cc.o
+[ 60%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_temporal.cc.o
+[ 61%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/client.cpp.o
+[ 61%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Tee.cpp.o
+[ 62%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/mutex.cc.o
+[ 63%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/TumblingWindow.cpp.o
+[ 63%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/ree_util.cc.o
+[ 63%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/temporal_internal.cc.o
+[ 63%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/query.cpp.o
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/TumblingWindow.cpp: In member function ‘virtual void krn::TumblingWindow::onValue(const krn::StreamValue&)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/TumblingWindow.cpp:177:44: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  177 |                               e.eventTimeNs});
+      |                                            ^
+[ 63%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/secure_string.cc.o
+[ 63%] Linking CXX static library libclickhouse-cpp-lib.a
+[ 63%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/string.cc.o
+[ 63%] Built target clickhouse-cpp-lib
+[ 63%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/VectorReducer.cpp.o
+[ 63%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_hash.cc.o
+[ 63%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_selection.cc.o
+[ 64%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/string_util.cc.o
+[ 64%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/task_group.cc.o
+[ 64%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Worker.cpp.o
+[ 64%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/tdigest.cc.o
+[ 65%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_selection_filter_internal.cc.o
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/Worker.cpp: In member function ‘virtual void krn::Worker::onValue(const krn::StreamValue&)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/Worker.cpp:91:84: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+   91 |         outs.push_back(StreamValue{ sv.symbol, std::move(out), a.keys[j], a.ets[j] });
+      |                                                                                    ^
+[ 65%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/rt/Strand.cpp.o
+[ 65%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/thread_pool.cc.o
+[ 66%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/time.cc.o
+[ 67%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/rt/ThreadPool.cpp.o
+[ 67%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/server/ClientSession.cpp.o
+[ 67%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/tracing.cc.o
+[ 67%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/server/WebSocketServer.cpp.o
+[ 67%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/util/Config.cpp.o
+[ 68%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/util/Logger.cpp.o
+[ 68%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/util/Metrics.cpp.o
+[ 68%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/trie.cc.o
+[ 68%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_selection_internal.cc.o
+[ 68%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/union_util.cc.o
+[ 69%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/unreachable.cc.o
+[ 69%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/uri.cc.o
+[ 69%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/utf8.cc.o
+[ 69%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/ws/ClientConnection.cpp.o
+[ 69%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/ws/WSResponder.cpp.o
+[ 69%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_selection_take_internal.cc.o
+[ 70%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/ws/WsBridge.cpp.o
+[ 70%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/value_parsing.cc.o
+[ 70%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/byte_stream_split_internal_avx2.cc.o
+[ 70%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/vector_swizzle.cc.o
+[ 71%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bpacking_simd_avx2.cc.o
+[ 71%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bpacking_simd_avx512.cc.o
+[ 71%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/compression_lz4.cc.o
+[ 71%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/compression_zstd.cc.o
