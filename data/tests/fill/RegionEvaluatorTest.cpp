@@ -262,18 +262,19 @@ TEST_F(RegionEvaluatorTest, ABucketBeforeADataGapClosesOnTheNextTradeWhateverThe
 
   // The narrow answer is exactly the wide one's records below 15m: value,
   // event time and the watermark the Responder stamped.
-  using Rec = std::tuple<std::int64_t, ArgType, std::int64_t, std::int64_t>;
+  using Rec = std::tuple<std::int64_t, double, std::int64_t, std::int64_t>;
+  auto rec = [](const RegionRecord& r) {
+    const double* v = std::get_if<double>(&r.value.value);
+    EXPECT_NE(v, nullptr);
+    return Rec{r.key[0].i64, v ? *v : 0.0, r.value.eventTimeNs, r.value.watermarkNs};
+  };
   std::vector<Rec> a, b;
-  for (const auto& r : narrow->records) {
-    a.emplace_back(r.key[0].i64, r.value.value, r.value.eventTimeNs, r.value.watermarkNs);
-  }
+  for (const auto& r : narrow->records) a.push_back(rec(r));
   for (const auto& r : wide->records) {
-    if (r.key[0].i64 < at(15)) {
-      b.emplace_back(r.key[0].i64, r.value.value, r.value.eventTimeNs, r.value.watermarkNs);
-    }
+    if (r.key[0].i64 < at(15)) b.push_back(rec(r));
   }
   ASSERT_EQ(a.size(), 3u);
-  EXPECT_TRUE(a == b);
+  EXPECT_EQ(a, b);
 }
 
 TEST_F(RegionEvaluatorTest, ARegionWithNoIngestedDataIsAllNotIngested) {
