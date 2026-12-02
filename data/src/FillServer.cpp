@@ -262,7 +262,7 @@ std::vector<std::string> encodeFillReply(const FillRequest& req, const RegionRes
     writeStr(w, "reqId", req.reqId);
     w.Key("records");
     w.StartArray();
-    for (std::size_t i = at; i < end; ++i) {
+    for (std::size_t i = at; i + (end == r.records.size() ? 1 : 0) < end; ++i) {
       const RegionRecord& rec = r.records[i];
       w.StartObject();
       w.Key("key");
