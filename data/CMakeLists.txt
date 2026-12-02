@@ -214,6 +214,11 @@ add_library(krn_data_replay STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src/ReplaySource.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/ReplaySource.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/ReplayCapture.hpp"
+  # ENC-1774: the region evaluator and its krn_fill-only process guard.
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/RegionEvaluator.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/RegionEvaluator.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/FillProcess.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/FillProcess.hpp"
 )
 target_include_directories(krn_data_replay PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(krn_data_replay PUBLIC krn_data krn_connector_market)
@@ -226,6 +231,13 @@ krn_apply_warnings(krn_data_replay)
 add_executable(krn_replay "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_replay_main.cpp")
 target_link_libraries(krn_replay PRIVATE krn_data_replay)
 krn_apply_warnings(krn_replay)
+
+# krn_region -- evaluates one region of one tree out of L1 twice with the
+# region evaluator and compares the answers (ENC-1774). A live check, like
+# krn_replay: 0 identical, 1 a finding, 2 could not run.
+add_executable(krn_region "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_region_main.cpp")
+target_link_libraries(krn_region PRIVATE krn_data_replay)
+krn_apply_warnings(krn_region)
 
 # ---------------------------------------------------------------------------
 # krn_b2_bench -- B2, rows/sec through the DAG per step (ENC-1487).
@@ -357,4 +369,18 @@ if (KRN_DATA_BUILD_TESTS AND TARGET GTest::gtest_main)
   add_test(NAME krn_data_replay_tests
     COMMAND krn_data_replay_tests
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:krn_data_replay_tests>")
+
+  # ENC-1774: the region evaluator. A binary of its own because the evaluator
+  # runs only in a process that entered the fill process before any plugin
+  # registered (FillProcess.hpp), and krn_data_replay_tests registers the
+  # market plugin in cases that would run first. The guard's own cases are
+  # death tests: each runs in a fresh child process.
+  file(GLOB KRN_FILL_TEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/tests/fill/*.cpp")
+  add_executable(krn_fill_tests ${KRN_FILL_TEST_SOURCES})
+  target_include_directories(krn_fill_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+  target_link_libraries(krn_fill_tests PRIVATE krn_data_replay GTest::gtest_main)
+  krn_apply_warnings(krn_fill_tests)
+  add_test(NAME krn_fill_tests
+    COMMAND krn_fill_tests
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:krn_fill_tests>")
 endif()

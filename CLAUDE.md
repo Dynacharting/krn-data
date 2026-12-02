@@ -80,6 +80,19 @@ and the components' declared L1 sources into it is ENC-1774's. `SqlLint.hpp` is 
 `data/tests/fixtures/sql_lint/` (one `WILL_FAIL`). Its aggregate names are generated from
 `data/schema/clickhouse_aggregates.txt` at configure time.
 
+Region evaluator (ENC-1774): `evaluateRegion` (`RegionEvaluator.hpp`, in `krn_data_replay`)
+runs krn's `analyzeFill` (refusals → `unfillable`), plans with `planFromCoverage`, replays each
+segment into a fresh engine with a `WarmupLedger`, widens backward by whole surviving ingest
+windows until warm (count and ledger), answers per bucket when the run's start is reached, and
+captures at the Responder. Filter: a bucket is returned when its SPAN overlaps the requested
+`[lo, hi]` (so one record may be keyed just below `lo`; treaty wording is ENC-1877). Only the
+event-time key is read (`readOutputKey`); non-event-time keys are NotImplemented until ENC-1876.
+It runs only after `enterFillProcess()` (`FillProcess.hpp`), which a process where a plugin
+already registered (a live host) cannot do. Its tests are the separate `krn_fill_tests`. Live
+check, against a server with ingested days: `build/data/krn_region --symbol NVDA --day YYYYMMDD
+--native 127.0.0.1:<port> [--lo NS --hi NS] [--tree JSON]` evaluates twice and compares. Exit 0
+identical, 1 a finding (differs, unfillable, nothing returned), 2 could not run.
+
 This repo's names are `KRN_DATA_BUILD_*` (options) and `KRN_DATA_KRN_*` (the pin). Never
 add a `KRN_BUILD_*` option here, and never reuse the engine data layer's
 `KRN_DATA_ARROW_*`, `KRN_DATA_DBN_*` or `KRN_DATA_TEST_*` names for anything else.
