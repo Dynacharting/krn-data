@@ -92,6 +92,7 @@ public:
                                     " (one evaluation at a time per process, §2.4 item 3)");
     }
     e->src_->setCancel(cancel);
+    e->src_->setStop(&e->stop_);
     return e;
   }
 
