@@ -367,7 +367,7 @@ TEST(ReplaySource, MalformedSelectionsAreRefused) {
 TEST(ReplaySource, BookRecordCopiesEveryFieldTheAdapterReads) {
   BookRecord r;
   r.header.tsEventNs = 123; r.header.providerSeq = 456; r.header.symbolId = 7;
-  r.action = BookAction::Update; r.side = Side::Ask; r.aggressor = Aggressor::Sell;
+  r.action = BookAction::Update; r.side = data::Side::Ask; r.aggressor = data::Aggressor::Sell;
   r.price = 1'500'000'000; r.size = 9; r.orderId = 11; r.priority = 12; r.epoch = 13;
   const auto m = toMboRecord(r);
   EXPECT_EQ(m.tsEventNs, 123); EXPECT_EQ(m.providerSeq, 456u); EXPECT_EQ(m.symbolId, 7u);
@@ -376,7 +376,7 @@ TEST(ReplaySource, BookRecordCopiesEveryFieldTheAdapterReads) {
   EXPECT_EQ(m.aggressor, krn::Aggressor::Sell);
   EXPECT_EQ(m.price, 1'500'000'000); EXPECT_EQ(m.size, 9u); EXPECT_EQ(m.orderId, 11u);
   EXPECT_EQ(m.priority, 12u); EXPECT_EQ(m.epoch, 13u);
-  r.price = kNoPrice; r.side = Side::None; r.action = BookAction::Clear;
+  r.price = kNoPrice; r.side = data::Side::None; r.action = BookAction::Clear;
   const auto m2 = toMboRecord(r);
   EXPECT_EQ(m2.price, feed::kRecordNoPrice);
   EXPECT_EQ(m2.side, feed::RecordSide::None);
@@ -386,7 +386,7 @@ TEST(ReplaySource, BookRecordCopiesEveryFieldTheAdapterReads) {
 TEST(ReplaySource, TickRecordCopiesEveryFieldTheAdapterReads) {
   TickRecord r;
   r.header.tsEventNs = 5; r.header.providerSeq = 6; r.header.symbolId = 3;
-  r.price = 2'000'000'000; r.size = 4; r.aggressor = Aggressor::Buy;
+  r.price = 2'000'000'000; r.size = 4; r.aggressor = data::Aggressor::Buy;
   const auto t = toTradeRecord(r);
   EXPECT_EQ(t.tsEventNs, 5); EXPECT_EQ(t.providerSeq, 6u); EXPECT_EQ(t.symbolId, 3u);
   EXPECT_EQ(t.price, 2'000'000'000); EXPECT_EQ(t.size, 4u);
