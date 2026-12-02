@@ -71,6 +71,7 @@
 #include "krn/AtomicStore.hpp"
 #include "krn/Dispatcher.hpp"
 #include "krn/TreeBuilder.hpp"
+#include "krn/data/BookRecord.hpp"
 #include "krn/data/IHistoryBackend.hpp"
 #include "krn/data/TickRecord.hpp"
 #include "krn/engine/IConnector.hpp"
