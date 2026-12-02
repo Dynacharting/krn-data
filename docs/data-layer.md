@@ -1232,9 +1232,10 @@ Proves **live output equals replay output** through one implementation, i.e. tha
 and the source layer are correct. Record once from **feed-simulator** — deterministic,
 redistributable, and **not** Databento, because Databento data is licensed and committing it
 to the repo is a redistribution question not worth answering. Build the graphs through the
-**ordinary `TreeBuilder`**, drive `ReplaySource` at `threadPoolSize = 1`, drain, diff on
-`(request_key, symbol, event_time_ns, bucket_start_ms, value)`. Byte-identical, no
-tolerance.
+**ordinary `TreeBuilder`**, drive the replay ~~through `ReplaySource` at `threadPoolSize = 1`~~
+(superseded as built, below), drain, diff on
+`(request_key, symbol, event_time_ns, bucket_start_ms, value)` (plus the watermark, as built).
+Byte-identical, no tolerance.
 
 Gates: **anti-vacuity** (`expected` non-empty, spans >1 bucket, contains windowed output),
 and a **falsification case** `krn_replay_parity_wallclock` registered `WILL_FAIL` that runs
@@ -1243,7 +1244,9 @@ reads exactly like a passing gate.
 
 **As built (ENC-1776; chart-fill SPEC §2.5, D-o, M13).** `krn_replay_parity` compares the
 live engine shape (a pooled Dispatcher, a strand per request, JSON ticks through `onTick`)
-against the replay shape (no pool, `TickRecord`s through `onRecord`), engine only (D-e). It
+against the replay shape (no pool, `TickRecord`s through `onRecord`), engine only (D-e): the
+live engine fed the gate's own ticks (`price`/`size` from every priced feed message), not the
+market plugin's live ticks, whose parity is the plugin's. It
 does not drive `ReplaySource`: that feeds market rows only through the market plugin (M13), so
 an engine-only tree would get none. The gate decodes the committed recording
 (`data/tests/fixtures/feedsim/`) itself, and diffs the Responder capture per request,
@@ -1251,8 +1254,8 @@ watermarks included. The falsification stamps live ticks with the wall clock and
 every tick was mutated. `Interval` is no longer live-only: under D-f it runs on event time.
 
 Known non-determinism to pin first: deep pull nodes (C11), `Interval`-clocked graphs
-(**resolved: `Interval` is live-only and excluded from replay and research** — it is a
-wall-clock cadence by construction; formerly Q13), and multi-symbol graphs where
+(~~resolved: `Interval` is live-only and excluded from replay and research~~ — superseded by
+chart-fill D-f: `Interval` runs on event time and is in the gate; formerly Q13), and multi-symbol graphs where
 `_listeners`' outer `unordered_map` ordering surfaces.
 
 ### 14.3 B1 on the T5 sample — ENC-1485, 2026-11-10
