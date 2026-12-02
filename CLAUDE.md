@@ -74,7 +74,8 @@ D-e) and fetches nothing from krn itself.
 `main`, the one thing fetched), `KRN_DATA_KRN_COMMIT` (the krn SHA this repo is written
 against — asserted, never fetched) and `KRN_DATA_KRN_TARGETS`, the targets the engine
 defines in consumed mode at that commit. `cmake/KrnEngine.cmake` fetches krn-common (tests
-and benchmarks off; `krn_server` excluded from `all`), which fetches krn at its own
+and benchmarks off; `krn_server` and `krn_connector_market` excluded from `all`, so the
+plugin is built only by what links it), which fetches krn at its own
 `KRN_COMMON_KRN_COMMIT`, and fails the configure unless:
 
 - the fetched krn-common's `HEAD` equals `KRN_DATA_KRN_COMMON_COMMIT`;
