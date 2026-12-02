@@ -99,6 +99,7 @@ struct ReplayStats {
   std::uint64_t batches = 0;   // canonical batches read
   std::int64_t  firstTsEventNs = 0;   // of the first row; 0 when none
   std::int64_t  lastTsEventNs  = 0;   // of the last row
+  bool          stopped = false;      // ended early by the stop flag (setStop)
   feed::RecordAdapter::Stats adapter;  // cumulative over this engine's replays
 };
 
@@ -148,6 +149,16 @@ public:
   // later `replay`; nullptr (the default) never cancels.
   void setCancel(const std::atomic<bool>* flag) noexcept { cancel_ = flag; }
 
+  // ---- an early, normal end (ENC-1906) --------------------------------------
+  // While `flag` is set, `replay` stops before the next venue message reaches
+  // the adapter, flushes the buffered one as at a normal end, and answers OK
+  // with `ReplayStats::stopped`. The region evaluator sets it from its capture
+  // once every tree has handed its last region bucket on, so a read forward
+  // to the end of a run ends there. The same relaxed load, once per message,
+  // as the cancel; no clock. `flag` must outlive every later `replay`;
+  // nullptr (the default) never stops.
+  void setStop(const std::atomic<bool>* flag) noexcept { stop_ = flag; }
+
   // ---- the no-timer assertion ---------------------------------------------
   // Whether anything is pending on the io_context the plugins were given: an
   // armed timer, a pending async operation, or a posted handler. Polls it once
@@ -178,7 +189,8 @@ private:
   std::unique_ptr<feed::IngressApplier>            applier_;
   std::unique_ptr<feed::RecordAdapter>             adapter_;
   const std::atomic<bool>*                         cancel_ = nullptr;
-  bool                                             haveKind_ = false;
+  const std::atomic<bool>*                         stop_   = nullptr;
+  bool                                            haveKind_ = false;
   RecordKind                                       kind_ = RecordKind::Trade;
 };
 

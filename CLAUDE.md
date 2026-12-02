@@ -84,7 +84,10 @@ Region evaluator (ENC-1774): `evaluateRegion` (`RegionEvaluator.hpp`, in `krn_da
 runs krn's `analyzeFill` (refusals → `unfillable`), plans with `planFromCoverage`, replays each
 segment into a fresh engine with a `WarmupLedger`, widens backward by whole surviving ingest
 windows until warm (count and ledger), answers per bucket when the run's start is reached, and
-captures at the Responder. Filter: a bucket is returned when its SPAN overlaps the requested
+captures at the Responder. Past the region it reads on until every tree's output has emitted a key
+at or after the region's last bucket end (live's hand-on, ENC-1906: Friday's last bar closes on
+Monday's first trade), in one read to the run's end that `ReplaySource::setStop` ends there; a
+bucket after the last emission of a run is not ingested. Filter: a bucket is returned when its SPAN overlaps the requested
 `[lo, hi]` (so one record may be keyed just below `lo`; treaty wording is ENC-1877). Every
 declared key's value is read by name from krn's ENC-1834 carrier `StreamValue::keys`
 (`readOutputKey`, the one place); a declared key with no valid value is a finding. Ranges on

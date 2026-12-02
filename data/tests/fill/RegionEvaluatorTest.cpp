@@ -20,6 +20,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -224,6 +225,125 @@ TEST_F(RegionEvaluatorTest, BucketsAfterTheLastDataOfARunAreNoData) {
   EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{9, 10}));
   ASSERT_EQ(r->notIngested.size(), 1u);
   EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(11), at(15) - 1}));
+}
+
+// ENC-1906 (history = live): a bucket's answer must not depend on how wide the
+// request is. The shape of NVDA's Friday close: the day's last trades, a
+// recorded window with no trades at all (the weekend), and the next session's
+// trades in a later window of the same run. Live closes the day's last bucket
+// on the next session's first trade, so the fill reads forward to it.
+TEST_F(RegionEvaluatorTest, ABucketBeforeADataGapClosesOnTheNextTradeWhateverTheRequestWidth) {
+  auto gapStore = [&]() {
+    WindowedL1Store& s = store({});
+    // Three recorded windows, one run: [0, 30m) trades to 12m, [30m, 90m)
+    // none, [90m, 120m) trades throughout.
+    s.windows = {Interval{at(0), at(30)}, Interval{at(30), at(90)}, Interval{at(90), at(120)}};
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(12)));
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(90), at(120)));
+    return &s;
+  };
+
+  // Narrow: the region ends inside the quiet window.
+  gapStore();
+  auto narrow = eval(windowMax(), {time(at(9), at(15) - 1)});
+  ASSERT_TRUE(narrow.ok()) << narrow.status().ToString();
+  EXPECT_EQ(minutes(*narrow), (std::set<std::int64_t>{9, 10, 11}))
+      << "minute 11 closes on the trade at 90m, as live closes it";
+  EXPECT_TRUE(narrow->notIngested.empty())
+      << "minutes 12..14 were ingested and quiet: empty, not no data";
+  EXPECT_LT(l1().selects, 10u) << "the read forward is one read, not a bucket at a time";
+  // It stops at the hand-on (the output keyed 90m, emitted on the first trade
+  // of 91m): 8m..12m warm-up and region, then 61 trades. Reading the next
+  // session to the run's end would be 1800 more.
+  EXPECT_LT(narrow->stats.rows, 400u);
+
+  // Wide: the region reaches into the next session.
+  gapStore();
+  auto wide = eval(windowMax(), {time(at(9), at(95) - 1)});
+  ASSERT_TRUE(wide.ok()) << wide.status().ToString();
+  EXPECT_EQ(minutes(*wide), (std::set<std::int64_t>{9, 10, 11, 90, 91, 92, 93, 94}));
+  EXPECT_TRUE(wide->notIngested.empty());
+
+  // The narrow answer is exactly the wide one's records below 15m: value,
+  // event time and the watermark the Responder stamped.
+  using Rec = std::tuple<std::int64_t, double, std::int64_t, std::int64_t>;
+  auto rec = [](const RegionRecord& r) {
+    const double* v = std::get_if<double>(&r.value.value);
+    EXPECT_NE(v, nullptr);
+    return Rec{r.key[0].i64, v ? *v : 0.0, r.value.eventTimeNs, r.value.watermarkNs};
+  };
+  std::vector<Rec> a, b;
+  for (const auto& r : narrow->records) a.push_back(rec(r));
+  for (const auto& r : wide->records) {
+    if (r.key[0].i64 < at(15)) b.push_back(rec(r));
+  }
+  ASSERT_EQ(a.size(), 3u);
+  EXPECT_EQ(a, b);
+}
+
+// The same across a CHAIN of windows (1m then 5m). A window stamps a closed
+// bucket with its own last value's time, so after the gap the first row hands
+// the 1m bucket on but not the 5m one: that takes a later 1m bucket. Whatever
+// minute the next session's trades start at, the narrow answer is the wide
+// one, never "computed and empty" (review of ENC-1906).
+TEST_F(RegionEvaluatorTest, AChainOfWindowsAcrossADataGapGivesTheWideAnswer) {
+  const char* chain =
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"},{"type":"TumblingWindow","periodMs":300000},{"type":"VectorReducer","fn":"max"}]})";
+  for (const std::int64_t startSec : {100 * 60 + 30, 100 * 60 + 59, 95 * 60, 101 * 60}) {
+    auto gapStore = [&]() {
+      WindowedL1Store& s = store({});
+      s.windows = {Interval{at(0), at(30)}, Interval{at(30), at(90)}, Interval{at(90), at(200)}};
+      s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(12)));
+      s.addTrades(tradesEverySecond(syms(), venues(), "FILL", kT0 + startSec * kSecNs, at(130)));
+    };
+    gapStore();
+    auto narrow = eval(chain, {time(at(10), at(15) - 1)});
+    ASSERT_TRUE(narrow.ok()) << narrow.status().ToString();
+    gapStore();
+    auto wide = eval(chain, {time(at(10), at(120) - 1)});
+    ASSERT_TRUE(wide.ok()) << wide.status().ToString();
+
+    EXPECT_EQ(minutes(*narrow), (std::set<std::int64_t>{10})) << "post-gap from " << startSec << "s";
+    EXPECT_TRUE(narrow->notIngested.empty()) << "post-gap from " << startSec << "s";
+    std::vector<std::tuple<std::int64_t, double, std::int64_t>> a, b;
+    for (const auto& r : narrow->records) {
+      a.emplace_back(r.key[0].i64, std::get<double>(r.value.value), r.value.watermarkNs);
+    }
+    for (const auto& r : wide->records) {
+      if (r.key[0].i64 < at(15)) {
+        b.emplace_back(r.key[0].i64, std::get<double>(r.value.value), r.value.watermarkNs);
+      }
+    }
+    EXPECT_EQ(a, b) << "post-gap from " << startSec << "s";
+  }
+}
+
+// When the run ends before the chain's hand-on (one post-gap minute of trades,
+// then no more ingested), the region bucket was never handed on: it is no
+// data, never "computed and empty", narrow and wide alike (review of
+// ENC-1906; a row's time past bEnd + span is not a hand-on).
+TEST_F(RegionEvaluatorTest, AChainNeverHandedOnBeforeTheRunEndsIsNotIngested) {
+  const char* chain =
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"},{"type":"TumblingWindow","periodMs":300000},{"type":"VectorReducer","fn":"max"}]})";
+  auto runEndStore = [&]() {
+    WindowedL1Store& s = store({});
+    s.windows = {Interval{at(0), at(30)}, Interval{at(30), at(90)}, Interval{at(90), at(101)}};
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(12)));
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(100) + 30 * kSecNs, at(101)));
+  };
+  runEndStore();
+  auto narrow = eval(chain, {time(at(10), at(15) - 1)});
+  ASSERT_TRUE(narrow.ok()) << narrow.status().ToString();
+  EXPECT_TRUE(narrow->records.empty());
+  ASSERT_EQ(narrow->notIngested.size(), 1u);
+  EXPECT_EQ(narrow->notIngested[0], (EventTimeRange{at(10), at(15) - 1}));
+
+  runEndStore();
+  auto wide = eval(chain, {time(at(10), at(101) - 1)});
+  ASSERT_TRUE(wide.ok()) << wide.status().ToString();
+  EXPECT_TRUE(wide->records.empty());
+  ASSERT_EQ(wide->notIngested.size(), 1u);
+  EXPECT_EQ(wide->notIngested[0], (EventTimeRange{at(10), at(101) - 1}));
 }
 
 TEST_F(RegionEvaluatorTest, ARegionWithNoIngestedDataIsAllNotIngested) {
@@ -436,18 +556,22 @@ TEST_F(RegionEvaluatorTest, TheDemoOhlcShapeColdToTheRunStartIsNotIngested) {
 // Unfillable
 // ---------------------------------------------------------------------------
 
-TEST_F(RegionEvaluatorTest, ATreeReadingTheBookIsUnfillable) {
+// krn-common ENC-1894 (pinned with ENC-1906): `ob.*` is replayable, so a tree
+// reading the book is no longer refused. This store holds trades only, so no
+// book history is ingested for it: the region is not ingested, never answered
+// from the trades table (D-i: one table per tree) and never an error.
+TEST_F(RegionEvaluatorTest, ATreeReadingTheBookIsFillableAndNeverReadsTrades) {
   store({{0, 30}});
   auto r = eval(
       R"({"streamKey":"FILL","field":"lastPrice","node":{"type":"BucketTime","ms":60000,"child":{"type":"AtomicAccessor","streamKey":"FILL","field":"ob.best.bid.price"}}})",
       {time(at(10), at(15) - 1)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
-  EXPECT_TRUE(r->unfillable);
-  ASSERT_FALSE(r->refusals.empty());
-  bool namesOb = false;
-  for (const auto& s : r->refusals) namesOb = namesOb || s.find("'ob'") != std::string::npos;
-  EXPECT_TRUE(namesOb) << r->refusals.front();
+  EXPECT_FALSE(r->unfillable);
+  EXPECT_TRUE(r->refusals.empty()) << r->refusals.front();
   EXPECT_TRUE(r->records.empty());
+  EXPECT_EQ(r->stats.rows, 0u) << "no trade row replayed for a book tree";
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(10), at(15) - 1}));
 }
 
 TEST_F(RegionEvaluatorTest, ATreeWithAnAggregateIsUnfillable) {
