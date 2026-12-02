@@ -92,6 +92,7 @@ public:
                                     " (one evaluation at a time per process, §2.4 item 3)");
     }
     e->src_->setCancel(cancel);
+    e->src_->setStop(&e->stop_);
     return e;
   }
 
@@ -113,8 +114,10 @@ public:
     deps.warmup = s->ledger;
     Slot* raw = s.get();
     s->responder = std::make_shared<nodes::Responder>(
-        [raw](const server::RequestKey&, const StreamValue& sv) {
-          if (raw->live) raw->out.push_back(sv);
+        [raw, this](const server::RequestKey&, const StreamValue& sv) {
+          if (!raw->live) return;
+          raw->out.push_back(sv);
+          if (stopWhen_ && stopWhen_()) stop_.store(true, std::memory_order_relaxed);
         },
         server::RequestKey{std::string("region")});
     slots_.push_back(std::move(s));
@@ -143,11 +146,21 @@ public:
     }
     ARROW_ASSIGN_OR_RAISE(const ReplayStats st, std::move(r));
     rows_ += st.rows;
-    if (st.rows != 0) lastRowTs_ = st.lastTsEventNs;
     // The records of the stream that reached the engine: one frame per
     // trades row, one per MBO venue message (the adapter, ENC-1768).
     frames_ = st.adapter.frames;
     return arrow::Status::OK();
+  }
+
+  // Replays [from, to) but ends it, normally, at the first venue message after
+  // `done()` turns true on a captured output (ReplaySource::setStop). `done`
+  // is asked after each capture, on this thread.
+  arrow::Status replayUntil(const IL1Store& l1, const std::string& symbol, RecordKind kind,
+                            std::int64_t from, std::int64_t to, std::function<bool()> done) {
+    stopWhen_ = std::move(done);
+    arrow::Status st = replay(l1, symbol, kind, from, to);
+    stopWhen_ = nullptr;
+    return st;
   }
 
   // Called between replays, on this thread: between values (Fillability.hpp).
@@ -170,8 +183,6 @@ public:
     return slots_[slot]->out;
   }
   std::uint64_t rows() const noexcept { return rows_; }
-  // The event time of the last row that reached the engine, if any did.
-  std::optional<std::int64_t> lastRowTs() const noexcept { return lastRowTs_; }
 
 private:
   struct Slot {
@@ -199,7 +210,8 @@ private:
   std::vector<std::unique_ptr<Slot>> slots_;
   std::uint64_t                      rows_   = 0;
   std::uint64_t                      frames_ = 0;
-  std::optional<std::int64_t>        lastRowTs_;
+  std::atomic<bool>                  stop_{false};
+  std::function<bool()>              stopWhen_;
 };
 
 // The start of the whole ingested window before `start`, inside `run`: the
@@ -507,7 +519,7 @@ enum class Collected { Done, Widen };
 // are records, a cold bucket returns none of its outputs, and it is left out
 // of the computed span, so it is answered as no data (D-p, Nick 18:59Z).
 Collected collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_t warmFrom,
-                  std::int64_t bEnd, std::optional<std::int64_t> lastRow, bool canWiden) {
+                  std::int64_t bEnd, bool handedOn, bool canWiden) {
   RegionResult& res = t.res;
   const std::int64_t g = t.g;
   std::optional<std::int64_t> maxKey;
@@ -541,15 +553,16 @@ Collected collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_
   // SETTLED: a bucket is computed when every input it depends on was
   // ingested (treaty RegionEnd.not_ingested), and the value that hands
   // it on is one of them. A bucket [b, b + g) is settled when the
-  // stream has emitted at or after it (its key, or a later one), or
-  // when a ROW at or after b + g + span reached the engine (every
-  // window's hand-on has had its later value; a replayed range with no
-  // rows hands nothing on, so the range alone settles nothing). Past
-  // both, at the end of the data in a run, a bucket that emitted
-  // nothing may only not have been handed on: no data, not empty.
+  // stream has emitted at or after it (its key, or a later one): live's
+  // own hand-on, observed. `handedOn` says the stream emitted at or after
+  // bEnd, so every region bucket is settled. A row's time is not evidence
+  // (ENC-1906): a window stamps a closed bucket with its own last value's
+  // time, so through a chain of windows one later row hands nothing on.
+  // At the end of the data in a run, a bucket after the last emission may
+  // only not have been handed on: no data, not empty.
   std::int64_t settledEnd = warmFrom;
+  if (handedOn) settledEnd = bEnd;
   if (maxKey) settledEnd = std::max(settledEnd, *maxKey + g);
-  if (lastRow) settledEnd = std::max(settledEnd, floorTo(satSub(*lastRow, t.span), g));
   settledEnd = std::min(settledEnd, bEnd);
   // Computed: [warmFrom, settledEnd) minus the cold buckets.
   std::int64_t from = warmFrom;
@@ -718,11 +731,13 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // tree), or the run's ingested data ends. The output, not a row's time,
     // is the evidence: a window stamps a closed bucket with its own last
     // value's time, so after a gap one row does not carry a hand-on through
-    // a chain of windows. Reads double from one bucket across empty ranges
-    // and drop back to one bucket once rows arrive. A bucket's answer then
-    // never depends on how far past it the request reaches, and the quiet
-    // buckets after it are settled (empty), not no data. Event time only,
-    // from L1's own rows and coverage: no wall clock.
+    // a chain of windows. It is one read to the run's end that STOPS at the
+    // first venue message after that output (ReplaySource::setStop), so it
+    // costs the gap's empty range plus a few messages, never the next
+    // session. A bucket's answer then never depends on how far past it the
+    // request reaches, and the quiet buckets after it are settled (empty),
+    // not no data. Event time only, from L1's own rows and coverage and the
+    // tree's own outputs: no wall clock.
     std::vector<std::size_t> seen(grp.members.size(), 0);
     auto handedOn = [&](std::size_t s) {
       const Tree& t = *grp.members[s];
@@ -734,15 +749,11 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       }
       return false;
     };
-    for (std::int64_t step = g; readTo < run.toNs;) {
-      if (std::all_of(warm.begin(), warm.end(), handedOn)) break;
-      const std::int64_t next = std::min(run.toNs, satAdd(readTo, step));
-      const std::uint64_t before = eng->rows();
-      st = eng->replay(l1, t0.symbol, t0.kind, readTo, next);
+    auto allHandedOn = [&]() { return std::all_of(warm.begin(), warm.end(), handedOn); };
+    if (readTo < run.toNs && !allHandedOn()) {
+      st = eng->replayUntil(l1, t0.symbol, t0.kind, readTo, run.toNs, allHandedOn);
       if (st.IsCancelled() && cancelled(cancel)) return st;
       if (!st.ok()) return failAll(members(warm), st);
-      readTo = next;
-      step   = eng->rows() != before ? g : satAdd(step, step);
     }
     // A tree with a cold region bucket widens alone, from one whole ingested
     // window earlier, as it would evaluated on its own; when the run's start
@@ -752,7 +763,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     for (std::size_t s : warm) {
       Tree& t = *grp.members[s];
       t.res.stats.rows += eng->rows();
-      if (collect(t, eng->captured(s), warmFrom, bEnd, eng->lastRowTs(), wider < start) ==
+      if (collect(t, eng->captured(s), warmFrom, bEnd, handedOn(s), wider < start) ==
           Collected::Widen) {
         ++t.res.stats.widenings;
         widen.push_back(s);

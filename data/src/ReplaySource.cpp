@@ -169,7 +169,8 @@ auto contentKey(const BookRecord& r) {
 template <typename Rec, typename Emit>
 arrow::Status mergeRows(std::vector<Cursor<Rec>>& cursors, RecordKind kind,
                         SymbolTable& symbols, SymbolTable& venues, ReplayStats& st,
-                        const std::atomic<bool>* cancel, Emit&& emit) {
+                        const std::atomic<bool>* cancel, const std::atomic<bool>* stop,
+                        Emit&& emit) {
   for (auto& c : cursors) {
     ARROW_RETURN_NOT_OK(advance(c, kind, symbols, venues, st.batches));
   }
@@ -178,6 +179,11 @@ arrow::Status mergeRows(std::vector<Cursor<Rec>>& cursors, RecordKind kind,
     // ENC-1897: between venue messages, never inside one.
     if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) {
       return arrow::Status::Cancelled("ReplaySource: the replay was cancelled");
+    }
+    // ENC-1906: the same place, but the replay ends normally.
+    if (stop != nullptr && stop->load(std::memory_order_relaxed)) {
+      st.stopped = true;
+      return arrow::Status::OK();
     }
     Cursor<Rec>* best = nullptr;
     for (auto& c : cursors) {
@@ -383,12 +389,12 @@ arrow::Result<ReplayStats> ReplaySource::replay(const IL1Store& l1, const Select
   if (sel.kind == RecordKind::Trade) {
     std::vector<Cursor<TickRecord>> cursors;
     ARROW_RETURN_NOT_OK(open(cursors));
-    merged = mergeRows(cursors, sel.kind, symbols_, venues_, st, cancel_,
+    merged = mergeRows(cursors, sel.kind, symbols_, venues_, st, cancel_, stop_,
                        [&](const TickRecord& r) { adapter_->onTrade(toTradeRecord(r)); });
   } else {
     std::vector<Cursor<BookRecord>> cursors;
     ARROW_RETURN_NOT_OK(open(cursors));
-    merged = mergeRows(cursors, sel.kind, symbols_, venues_, st, cancel_,
+    merged = mergeRows(cursors, sel.kind, symbols_, venues_, st, cancel_, stop_,
                        [&](const BookRecord& r) { adapter_->onMbo(toMboRecord(r)); });
   }
   // A failed read leaves the engine part-fed; the caller discards it (the
