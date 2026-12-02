@@ -156,8 +156,11 @@ public:
         down_(std::move(down)) {}
 
   void onValue(const StreamValue& sv) override {
-    ++seen_;
+    // ENC-1839: a history node counts only warm inputs, and emits cold until
+    // its declared history was built from them (FillDeclaration::tracksWarmth).
+    if (sv.warm) ++seen_;
     StreamValue o = sv;
+    o.warm = sv.warm && seen_ >= warm_;
     o.keys.clear();   // a bucketing node starts a fresh key set (StreamValue.hpp)
     std::int64_t ms = sv.eventTimeNs / 1'000'000;
     std::int64_t q = ms / periodMs_;
@@ -210,7 +213,8 @@ inline void registerFillTestNodeTypes() {
           return std::make_shared<FillTestBucketNode>(period(spec), warm(spec), silent, price,
                                                       tick(spec), std::move(down));
         });
-    engine::NodeTypeRegistry::declareFill(t, engine::FillDeclaration::replayableReportingWarmup());
+    engine::NodeTypeRegistry::declareFill(
+        t, engine::FillDeclaration::replayableReportingWarmup().trackingWarmth());
     engine::NodeTypeRegistry::declareOutputKeys(t, [=](const rapidjson::Value& spec) {
       std::vector<OutputKey> keys{OutputKey::eventTimeBucket(period(spec))};
       if (priced) {
