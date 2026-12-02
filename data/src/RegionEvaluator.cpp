@@ -181,7 +181,9 @@ std::int64_t widenOneWindow(std::int64_t start, const Interval& run,
 
 bool regionKeepsBucket(std::int64_t v, std::int64_t grid, std::int64_t lo, std::int64_t hi) {
   if (v > hi) return false;
-  return v > satSub(lo, grid);   // v + grid > lo, without overflow
+  // v + grid > lo, without overflow: when lo - grid would underflow, every v
+  // (>= INT64_MIN > lo - grid) satisfies it.
+  return lo < kMin + grid || v > lo - grid;
 }
 
 arrow::Result<std::vector<OutputKeyScalar>> readOutputKey(const std::vector<OutputKey>& keys,
