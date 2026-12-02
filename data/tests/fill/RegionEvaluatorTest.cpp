@@ -277,6 +277,43 @@ TEST_F(RegionEvaluatorTest, ABucketBeforeADataGapClosesOnTheNextTradeWhateverThe
   EXPECT_EQ(a, b);
 }
 
+// The same across a CHAIN of windows (1m then 5m). A window stamps a closed
+// bucket with its own last value's time, so after the gap the first row hands
+// the 1m bucket on but not the 5m one: that takes a later 1m bucket. Whatever
+// minute the next session's trades start at, the narrow answer is the wide
+// one, never "computed and empty" (review of ENC-1906).
+TEST_F(RegionEvaluatorTest, AChainOfWindowsAcrossADataGapGivesTheWideAnswer) {
+  const char* chain =
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"},{"type":"TumblingWindow","periodMs":300000},{"type":"VectorReducer","fn":"max"}]})";
+  for (const std::int64_t startSec : {100 * 60 + 30, 100 * 60 + 59, 95 * 60, 101 * 60}) {
+    auto gapStore = [&]() {
+      WindowedL1Store& s = store({});
+      s.windows = {Interval{at(0), at(30)}, Interval{at(30), at(90)}, Interval{at(90), at(200)}};
+      s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(12)));
+      s.addTrades(tradesEverySecond(syms(), venues(), "FILL", kT0 + startSec * kSecNs, at(130)));
+    };
+    gapStore();
+    auto narrow = eval(chain, {time(at(10), at(15) - 1)});
+    ASSERT_TRUE(narrow.ok()) << narrow.status().ToString();
+    gapStore();
+    auto wide = eval(chain, {time(at(10), at(120) - 1)});
+    ASSERT_TRUE(wide.ok()) << wide.status().ToString();
+
+    EXPECT_EQ(minutes(*narrow), (std::set<std::int64_t>{10})) << "post-gap from " << startSec << "s";
+    EXPECT_TRUE(narrow->notIngested.empty()) << "post-gap from " << startSec << "s";
+    std::vector<std::tuple<std::int64_t, double, std::int64_t>> a, b;
+    for (const auto& r : narrow->records) {
+      a.emplace_back(r.key[0].i64, std::get<double>(r.value.value), r.value.watermarkNs);
+    }
+    for (const auto& r : wide->records) {
+      if (r.key[0].i64 < at(15)) {
+        b.emplace_back(r.key[0].i64, std::get<double>(r.value.value), r.value.watermarkNs);
+      }
+    }
+    EXPECT_EQ(a, b) << "post-gap from " << startSec << "s";
+  }
+}
+
 TEST_F(RegionEvaluatorTest, ARegionWithNoIngestedDataIsAllNotIngested) {
   store({{0, 10}});
   auto r = eval(windowMax(), {time(at(40), at(50) - 1)});
