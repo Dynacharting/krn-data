@@ -560,7 +560,6 @@ arrow::Status FillServer::start() {
   m.started = true;
   m.doAccept();
   m.worker = std::thread([&m] { m.workerLoop(); });
-  std::thread([&m] { m.workerLoop(); }).detach();
   m.ioThread = std::thread([&m] { m.ioc.run(); });
   return arrow::Status::OK();
 }
