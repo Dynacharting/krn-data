@@ -85,8 +85,11 @@ runs krn's `analyzeFill` (refusals → `unfillable`), plans with `planFromCovera
 segment into a fresh engine with a `WarmupLedger`, widens backward by whole surviving ingest
 windows until warm (count and ledger), answers per bucket when the run's start is reached, and
 captures at the Responder. Filter: a bucket is returned when its SPAN overlaps the requested
-`[lo, hi]` (so one record may be keyed just below `lo`; treaty wording is ENC-1877). Only the
-event-time key is read (`readOutputKey`); non-event-time keys are NotImplemented until ENC-1876.
+`[lo, hi]` (so one record may be keyed just below `lo`; treaty wording is ENC-1877). Every
+declared key's value is read by name from krn's ENC-1834 carrier `StreamValue::keys`
+(`readOutputKey`, the one place); a declared key with no valid value is a finding. Ranges on
+other ordered keys (an (H) `price`) filter the outputs only, by the same span rule for a gridded
+key (`regionKeepsKey`); only the event-time range reaches L1 (ENC-1876).
 It runs only after `enterFillProcess()` (`FillProcess.hpp`), which a process where a plugin
 already registered (a live host) cannot do. Its tests are the separate `krn_fill_tests`. Live
 check, against a server with ingested days: `build/data/krn_region --symbol NVDA --day YYYYMMDD
