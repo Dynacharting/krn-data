@@ -48,7 +48,7 @@ std::int64_t satSub(std::int64_t a, std::int64_t b) {  // b >= 0
 bool bucketOverlaps(std::int64_t v, std::int64_t g, std::int64_t lo, std::int64_t hi) {
   if (v > hi) return false;
   // v + g > lo, without overflow.
-  return v > satSub(lo, g);
+  return v >= lo;
 }
 
 std::string describe(const engine::FillRefusal& r) {
