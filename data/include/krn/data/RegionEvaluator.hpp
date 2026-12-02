@@ -52,6 +52,13 @@
 //      inclusive ranges over the event-time key, so a marker never covers a
 //      returned bucket (treaty "RECORDS WIN"). A computed bucket with no
 //      output is answered empty and is not marked: its data was ingested.
+//      "Computed" ends at the stream's furthest output (its key plus one
+//      bucket): a bucket is computed when every input it depends on was
+//      ingested (treaty RegionEnd.not_ingested), and the later value that
+//      hands a window's bucket on is one of them. So at the end of a run of
+//      coverage, buckets after the last output that never emitted are no
+//      data, not empty: nothing shows whether they were quiet or never handed
+//      on.
 //
 // A RECORD MAY BE KEYED JUST BELOW `lo`: the bucket straddling the lower edge
 // (ruling above; treaty's wording is ENC-1877).

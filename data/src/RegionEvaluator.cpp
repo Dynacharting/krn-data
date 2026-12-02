@@ -431,14 +431,24 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
         }
 
         // ---- the filter ----------------------------------------------------
+        std::optional<std::int64_t> maxKey;
         for (const StreamValue& sv : eng->captured()) {
           ARROW_ASSIGN_OR_RAISE(auto key, readOutputKey(res.keys, sv));
           const std::int64_t v = key[static_cast<std::size_t>(etIdx)].i64;
+          maxKey = maxKey ? std::max(*maxKey, v) : v;
           if (v < *warmFrom || v >= bEnd) continue;    // not computed warm here
           if (!bucketOverlaps(v, g, lo, hi)) continue;  // outside the region
           res.records.push_back(RegionRecord{std::move(key), sv});
         }
-        computed.push_back(Interval{*warmFrom, bEnd});
+        // A bucket is computed when every input it depends on was ingested
+        // (treaty RegionEnd.not_ingested), and the value that hands it on is
+        // one of them. So a bucket is computed only up to the stream's
+        // furthest output: a bucket after it that emitted nothing, at the end
+        // of the run, may simply not have been handed on, and is no data
+        // rather than empty.
+        const std::int64_t settledEnd =
+            maxKey ? std::min(bEnd, std::max(*warmFrom, *maxKey + g)) : *warmFrom;
+        if (settledEnd > *warmFrom) computed.push_back(Interval{*warmFrom, settledEnd});
       }
       res.stats.rows += eng->rows();
     }
