@@ -546,50 +546,6 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
         }
         return res;
       }
-
-      if (warmFrom && *warmFrom < bEnd) {
-        // A window hands a bucket on when a later value arrives, and a
-        // bucket's value can travel through every window of the tree before
-        // it reaches the output. So the replay goes on past the last bucket
-        // by the tree's summed window span (D-p's own depth) and one bucket
-        // more, inside the run, in one read.
-        const std::int64_t tailEnd = std::min(run.toNs, satAdd(satAdd(bEnd, span), g));
-        ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, at, std::max(bEnd, tailEnd)));
-        at = std::max({at, bEnd, tailEnd});
-
-        // ---- the filter ----------------------------------------------------
-        std::optional<std::int64_t> maxKey;
-        for (const StreamValue& sv : eng->captured()) {
-          ARROW_ASSIGN_OR_RAISE(auto key, readOutputKey(res.keys, sv));
-          const std::int64_t v = key[static_cast<std::size_t>(etIdx)].i64;
-          maxKey = maxKey ? std::max(*maxKey, v) : v;
-          if (v < *warmFrom || v >= bEnd) continue;   // not computed warm here
-          if (!regionKeepsBucket(v, g, lo, hi)) continue;   // outside the region
-          const bool inOthers =
-              std::all_of(keyFilters.begin(), keyFilters.end(), [&](const KeyFilter& f) {
-                return regionKeepsKey(res.keys[f.idx], key[f.idx], f.lo, f.hi);
-              });
-          if (!inOthers) continue;   // outside another key's range
-          res.records.push_back(RegionRecord{std::move(key), sv});
-        }
-        // SETTLED: a bucket is computed when every input it depends on was
-        // ingested (treaty RegionEnd.not_ingested), and the value that hands
-        // it on is one of them. A bucket [b, b + g) is settled when the
-        // stream has emitted at or after it (its key, or a later one), or
-        // when a ROW at or after b + g + span reached the engine (every
-        // window's hand-on has had its later value; a replayed range with no
-        // rows hands nothing on, so the range alone settles nothing). Past
-        // both, at the end of the data in a run, a bucket that emitted
-        // nothing may only not have been handed on: no data, not empty.
-        std::int64_t settledEnd = *warmFrom;
-        if (maxKey) settledEnd = std::max(settledEnd, *maxKey + g);
-        if (auto last = eng->lastRowTs()) {
-          settledEnd = std::max(settledEnd, floorTo(satSub(*last, span), g));
-        }
-        settledEnd = std::min(settledEnd, bEnd);
-        if (settledEnd > *warmFrom) computed.push_back(Interval{*warmFrom, settledEnd});
-      }
-      res.stats.rows += eng->rows();
     }
   }
 

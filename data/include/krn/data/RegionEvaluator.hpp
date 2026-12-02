@@ -42,9 +42,18 @@
 //      of the tree, so the replay continues past the segment's last bucket
 //      by the tree's summed span and one bucket more, inside the same run, in
 //      one read.
-//   6. The FILTER (D-l, at the end): an output is returned iff its bucket's
-//      span overlaps [lo, hi] and the bucket was computed warm inside one
-//      segment. Every emission of such a bucket is returned, in order, with
+//   5a. WARM/COLD (ENC-1901, krn ENC-1839, M4). Every output carries
+//      `StreamValue::warm`. A region bucket (inside the region, at or after
+//      the ledger's warm boundary) that holds ANY cold output is COLD. While
+//      one is, the start moves back by one whole ingested window, as in 4, and
+//      the segment is replayed again from scratch (the ledger is asked again
+//      too: it covers a bucket that is silent because a node upstream was
+//      cold, which no output can mark). When the run's start is reached, the
+//      buckets still cold are NO DATA (not-ingested), never empty, and none of
+//      their outputs is returned, warm or cold.
+//   6. The FILTER (D-l, at the end): an output is returned iff it is warm, its
+//      bucket's span overlaps [lo, hi] and the bucket was computed warm inside
+//      one segment. Every emission of such a bucket is returned, in order, with
 //      the watermark the Responder stamped (lossless: the per-key merge keeps
 //      the highest; SPEC §2.4). Nothing is filtered by an output's event time:
 //      the output-key filter wins (I2 as refined by D-p).
