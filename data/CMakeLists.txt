@@ -232,6 +232,13 @@ add_executable(krn_replay "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_replay_main.cpp
 target_link_libraries(krn_replay PRIVATE krn_data_replay)
 krn_apply_warnings(krn_replay)
 
+# krn_region -- evaluates one region of one tree out of L1 twice with the
+# region evaluator and compares the answers (ENC-1774). A live check, like
+# krn_replay: 0 identical, 1 a finding, 2 could not run.
+add_executable(krn_region "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_region_main.cpp")
+target_link_libraries(krn_region PRIVATE krn_data_replay)
+krn_apply_warnings(krn_region)
+
 # ---------------------------------------------------------------------------
 # krn_b2_bench -- B2, rows/sec through the DAG per step (ENC-1487).
 # ---------------------------------------------------------------------------
