@@ -556,18 +556,22 @@ TEST_F(RegionEvaluatorTest, TheDemoOhlcShapeColdToTheRunStartIsNotIngested) {
 // Unfillable
 // ---------------------------------------------------------------------------
 
-TEST_F(RegionEvaluatorTest, ATreeReadingTheBookIsUnfillable) {
+// krn-common ENC-1894 (pinned with ENC-1906): `ob.*` is replayable, so a tree
+// reading the book is no longer refused. This store holds trades only, so no
+// book history is ingested for it: the region is not ingested, never answered
+// from the trades table (D-i: one table per tree) and never an error.
+TEST_F(RegionEvaluatorTest, ATreeReadingTheBookIsFillableAndNeverReadsTrades) {
   store({{0, 30}});
   auto r = eval(
       R"({"streamKey":"FILL","field":"lastPrice","node":{"type":"BucketTime","ms":60000,"child":{"type":"AtomicAccessor","streamKey":"FILL","field":"ob.best.bid.price"}}})",
       {time(at(10), at(15) - 1)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
-  EXPECT_TRUE(r->unfillable);
-  ASSERT_FALSE(r->refusals.empty());
-  bool namesOb = false;
-  for (const auto& s : r->refusals) namesOb = namesOb || s.find("'ob'") != std::string::npos;
-  EXPECT_TRUE(namesOb) << r->refusals.front();
+  EXPECT_FALSE(r->unfillable);
+  EXPECT_TRUE(r->refusals.empty()) << r->refusals.front();
   EXPECT_TRUE(r->records.empty());
+  EXPECT_EQ(r->stats.rows, 0u) << "no trade row replayed for a book tree";
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(10), at(15) - 1}));
 }
 
 TEST_F(RegionEvaluatorTest, ATreeWithAnAggregateIsUnfillable) {
