@@ -25,10 +25,15 @@
 // CACHE STATE (D13, as B1 and the SQL baseline): warm = untimed warm-up runs,
 // then timed runs. Cold = before EVERY timed run ClickHouse's caches are dropped
 // and the OS page cache of every file of the tables the planner reads (trades and
-// book_events) is evicted (posix_fadvise DONTNEED) and READ BACK: a cold run
-// whose files are more than 1% resident after eviction is a finding, not a
-// number. krn_fill keeps no cache (D-q), so cold and warm differ in the storage
-// path only.
+// book_events, listed afresh each run so a merge cannot hide a part) is evicted
+// (posix_fadvise DONTNEED) and READ BACK: a cold run with any page still
+// resident after eviction is a finding, not a number. The VIEW starts cold: in a
+// several-tree cell the first evaluation reads cold storage and the later ones
+// read what it paged in, which is what a chart opening cold sees. krn_fill keeps
+// no cache (D-q), so cold and warm differ in the storage path only.
+//
+// THE GATE (D-y): "seconds, not minutes". A cell whose p99, cold or warm, is
+// --gate-ms (default 60000) or more is a finding, after its numbers are printed.
 //
 // CAPS (D13): read back before anything runs, as krn_sql_baseline: a cap of 0,
 // a server cap that is only the ratio-derived default, or a per-query cap a
@@ -113,6 +118,7 @@ struct Args {
   int                      coldIters = 3;
   int                      warmIters = 5;
   int                      warmupIters = 1;
+  double                   gateMs = 60000;
   std::string              csv;
 };
 
@@ -126,6 +132,7 @@ void usage() {
          "  --cold-iters <n>       timed cold runs (default 3; 0 skips cold)\n"
          "  --warm-iters <n>       timed warm runs (default 5; 0 skips warm)\n"
          "  --warmup-iters <n>     untimed runs before the warm runs (default 1)\n"
+         "  --gate-ms <ms>         D-y: a p99 at or above this is a finding (default 60000)\n"
          "  --csv <path>           append one line per timed run\n";
 }
 
@@ -155,6 +162,7 @@ Args parseArgs(int argc, char** argv) {
     else if (f == "--cold-iters") a.coldIters = parseNum<int>(f, next());
     else if (f == "--warm-iters") a.warmIters = parseNum<int>(f, next());
     else if (f == "--warmup-iters") a.warmupIters = parseNum<int>(f, next());
+    else if (f == "--gate-ms") a.gateMs = parseNum<double>(f, next());
     else if (f == "--csv") a.csv = next();
     else { usage(); throw CouldNotRun("unknown argument " + f); }
   }
@@ -391,6 +399,8 @@ Run runOnce(const Args& a) {
       if (!d.HasMember("reqId") || !d["reqId"].IsString() || !d.HasMember("records") ||
           !d["records"].IsArray())
         throw Finding("a region-records frame without reqId or records");
+      if (std::string(d["reqId"].GetString()) != "b3-" + std::to_string(ended))
+        throw Finding("region-records out of order: expected b3-" + std::to_string(ended));
       received[d["reqId"].GetString()] += d["records"].Size();
       r.records += d["records"].Size();
     } else if (type == "region-end") {
@@ -398,9 +408,12 @@ Run runOnce(const Args& a) {
       const auto& end = d["end"];
       // protojson omits a zero count.
       const std::uint64_t count = end.HasMember("count") ? asU64(end["count"]) : 0;
-      // The region-end carries no reqId: replies never interleave on one
-      // connection (FillServer.hpp), so it closes request number `ended`.
+      // Replies never interleave on one connection and requests are served
+      // in order (FillServer.hpp), so this end closes request number `ended`;
+      // its own reqId must say so.
       const std::string id = "b3-" + std::to_string(ended);
+      if (!end.HasMember("reqId") || !end["reqId"].IsString() || id != end["reqId"].GetString())
+        throw Finding("region-end out of order: expected " + id);
       if (received[id] != count)
         throw Finding("lossless check: " + id + " received " + std::to_string(received[id]) +
                       " records, RegionEnd.count " + std::to_string(count));
@@ -446,11 +459,7 @@ int main(int argc, char** argv) {
     requireCaps(*ctl);  // a Finding: nothing is timed without the caps
 
     std::vector<std::string> drops;
-    std::vector<std::filesystem::path> files;
-    if (a.coldIters > 0) {
-      drops = probeDrops(*ctl);
-      files = tableFiles(*ctl, a);
-    }
+    if (a.coldIters > 0) drops = probeDrops(*ctl);
 
     std::cout << "cell " << a.name << ": " << a.symbol << " [" << a.lo << ", " << a.hi << "], "
               << a.trees.size() << " tree(s) on one connection\n";
@@ -484,9 +493,10 @@ int main(int argc, char** argv) {
         std::string resid;
         if (cold) {
           for (const auto& s : drops) ctl->Execute(s);
+          const auto files = tableFiles(*ctl, a);
           evict(files);
           const auto rs = residency(files);
-          if (rs.pages > 0 && rs.resident * 100 > rs.pages)
+          if (rs.resident > 0)
             throw Finding("cold run not cold: " + std::to_string(rs.resident) + " of " +
                           std::to_string(rs.pages) + " pages still resident after eviction");
           resid = " resident " + std::to_string(rs.resident) + "/" + std::to_string(rs.pages);
