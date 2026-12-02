@@ -265,8 +265,11 @@ TEST(ReplaySource, OneChangedRowChangesTheCapturedBytes) {
     l1.addBook(std::move(dec->book));
     const RunResult r = runOnce(l1, sel, /*book=*/true);
     ASSERT_GT(r.values, 0u);
-    if (variant == 0) base = r.bytes;
-    else EXPECT_FALSE(r.bytes == base) << "a changed row left the capture unchanged";
+    if (variant == 0) {
+      base = r.bytes;
+    } else {
+      EXPECT_FALSE(r.bytes == base) << "a changed row left the capture unchanged";
+    }
   }
 }
 
@@ -290,7 +293,9 @@ TEST(ReplaySource, ConfigKeysReachThePluginAsInLive) {
     }
     l1.addTrades(v);
     ReplaySource::Options o;
-    if (useIni) EXPECT_TRUE(o.engine.loadFromFile(ini));
+    if (useIni) {
+      EXPECT_TRUE(o.engine.loadFromFile(ini));
+    }
     ReplaySource src(std::move(o));
     struct Count final : INode {
       int n = 0;
