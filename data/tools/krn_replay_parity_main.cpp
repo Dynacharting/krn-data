@@ -13,7 +13,10 @@
 //   live    the live session's engine: a Dispatcher on a ThreadPool, one
 //           strand per request minted by `buildForRequest`, every message
 //           ingested as a JSON tick through `Dispatcher::onTick` from one
-//           ingress thread (the shipped server's shape), then the pool drained.
+//           ingress thread (the shipped server's engine shape), then the pool
+//           drained. It is the live ENGINE, fed this gate's own tick stream
+//           below, not the market plugin's live ticks (`lastPrice`/`volume`
+//           from executions): those are the plugin's parity (D-e).
 //   replay  krn_fill's engine (SPEC §2.4): a Dispatcher with NO pool, nodes
 //           run inline, every message ingested as an L1 `TickRecord` through
 //           `Dispatcher::onRecord` with its `tsEventNs` as the event time.
@@ -52,6 +55,10 @@
 // its recorded time. A no-op mutation would read exactly like a passing gate,
 // so in this mode every outcome other than "mutation applied, outputs differ"
 // exits 0, which WILL_FAIL turns red — a could-not-run included.
+//
+// Not exercised: the live JSON writes `size` as an integer, so the JSON source
+// answers `tryGetUint64` where `RecordFieldSource` does not. No builtin tree
+// here reads it; a tree that did would need its own case.
 //
 // Exit codes, normal mode: 0 byte-identical, 1 a finding (a difference, or
 // anti-vacuity failed), 2 could not run. `--falsify-wallclock`: 1 only when
@@ -132,6 +139,10 @@ std::optional<std::int64_t> midnightUtcNs(const std::string& date) {
       m < 1 || m > 12 || d < 1 || d > 31) {
     return std::nullopt;
   }
+  // Reject a day the month does not have (Feb 31).
+  static constexpr unsigned kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  const bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+  if (d > kDays[m - 1] + (m == 2 && leap ? 1u : 0u)) return std::nullopt;
   return daysFromCivil(y, m, d) * 86'400'000'000'000LL;
 }
 
@@ -212,15 +223,16 @@ std::optional<Recording> readRecording(const std::string& path) {
     if (!isPriced(type)) continue;
     if (!midnight) return bad("a priced message before the session date");
     if (!m.HasMember("stockLocate") || !m["stockLocate"].IsUint64() ||
-        !m.HasMember("timestamp") || !m["timestamp"].IsInt64() ||
+        !m.HasMember("timestamp") || !m["timestamp"].IsUint64() ||
+        m["timestamp"].GetUint64() >= 86'400'000'000'000ULL ||
         !m.HasMember("price") || !m["price"].IsString() ||
         !m.HasMember("shares") || !m["shares"].IsUint64())
-      return bad("a priced message without stockLocate/timestamp/price/shares");
+      return bad("a priced message without stockLocate/timestamp (ns of one day)/price/shares");
     const auto it = locate.find(m["stockLocate"].GetUint64());
     if (it == locate.end()) return bad("a stockLocate no stock_directory named");
     Tick t;
     t.symbol      = it->second;
-    t.eventTimeNs = *midnight + m["timestamp"].GetInt64();
+    t.eventTimeNs = *midnight + static_cast<std::int64_t>(m["timestamp"].GetUint64());
     t.priceText   = m["price"].GetString();
     const auto px = fixedFromDecimal(t.priceText);
     if (!px) return bad("price is not an unsigned decimal of at most 9 places");
@@ -434,7 +446,11 @@ int compare(const RunResult& live, const RunResult& replay) {
                     j, describe(x).c_str(), describe(y).c_str());
         break;
       }
+      if (j + 1 == n && a.values.size() != b.values.size()) {
+        std::printf("         the first %zu values agree; one side has more\n", n);
+      }
     }
+    if (n == 0) std::printf("         one side emitted nothing\n");
   }
   return differ;
 }
@@ -472,11 +488,14 @@ bool antiVacuous(const Recording& rec, const RunResult& replay) {
 }
 
 int run(const std::string& path, bool falsify) {
+  // Under WILL_FAIL any non-zero exit is a pass, so a falsification that could
+  // not run must exit 0 (red), never 2.
+  const int couldNotRun = falsify ? 0 : kExitCouldNotRun;
   const auto rec = readRecording(path);
-  if (!rec) return kExitCouldNotRun;
+  if (!rec) return couldNotRun;
   if (rec->ticks.empty()) {
     std::fprintf(stderr, "krn_replay_parity: %s holds no priced message\n", path.c_str());
-    return kExitCouldNotRun;
+    return couldNotRun;
   }
   registerBuiltinFunctions();
   registerBuiltinNodeTypes();
@@ -487,7 +506,7 @@ int run(const std::string& path, bool falsify) {
     replay = runReplay(*rec);
   } catch (const std::exception& ex) {
     std::fprintf(stderr, "krn_replay_parity: %s\n", ex.what());
-    return kExitCouldNotRun;
+    return couldNotRun;
   }
 
   std::printf("recording %s: session %s, %zu ticks, symbols", path.c_str(),
