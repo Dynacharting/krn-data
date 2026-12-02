@@ -214,7 +214,11 @@ std::vector<Found> nameConstructs(const std::vector<Token>& t) {
     if (punct(k, ";")) { add("a statement separator (more than one statement)", clause); continue; }
     if (k.kind == Tk::Ident) {
       const std::string w = lower(k.text);
-      const bool call = i + 1 < t.size() && punct(t[i + 1], "(");
+      // `IN (`, `AND (`, `OVER (` are keywords before a parenthesis, not calls.
+      static const std::unordered_set<std::string> kNotCalls = {
+          "in", "and", "or", "not", "over", "using", "values", "exists", "as", "on"};
+      const bool call =
+          i + 1 < t.size() && punct(t[i + 1], "(") && kNotCalls.count(w) == 0;
       if (w == "select") {
         if (i > 0 && punct(t[i - 1], "(")) add("subquery", clause);
         else if (i > 0) add("a second SELECT", clause);
