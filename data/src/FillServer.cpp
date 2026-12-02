@@ -404,6 +404,8 @@ public:
     net::post(ws_.get_executor(), [self = shared_from_this()] {
       if (self->closed_) return;
       self->closed_ = true;
+      self->gone_ = true;
+      self->out_.clear();
       beast::error_code ec;
       beast::get_lowest_layer(self->ws_).socket().shutdown(tcp::socket::shutdown_both, ec);
       beast::get_lowest_layer(self->ws_).socket().close(ec);
@@ -571,17 +573,17 @@ void FillServer::stop() {
   }
   m.cv.notify_all();
   if (m.worker.joinable()) m.worker.join();  // the evaluation in flight finishes
+  // Close the acceptor and every connection on the network thread; with no
+  // socket left, every pending operation completes and `run()` returns, so
+  // nothing outlives the io_context.
   net::post(m.ioc, [&m] {
     beast::error_code ec;
     m.acceptor->close(ec);
-  });
-  {
     std::lock_guard lk(m.sessionsMu);
     for (auto& w : m.sessions) {
       if (auto s = w.lock()) s->close();
     }
-  }
-  m.ioc.stop();
+  });
   if (m.ioThread.joinable()) m.ioThread.join();
 }
 
