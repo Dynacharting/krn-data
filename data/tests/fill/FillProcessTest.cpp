@@ -11,6 +11,8 @@
 #include "krn/data/FillProcess.hpp"
 #include "krn/data/RegionEvaluator.hpp"
 #include "krn/data/ReplaySource.hpp"
+#include "krn/engine/EngineRegistries.hpp"
+#include "krn/engine/IngressRegistry.hpp"
 #include "fill/FillTestSupport.hpp"
 
 using namespace krn;
@@ -56,6 +58,20 @@ TEST(FillProcess, ALiveHostWithAPluginRegisteredCannotEnter) {
         if (st.ToString().find("live host") == std::string::npos) std::exit(4);
         if (inFillProcess()) std::exit(5);
         if (enterFillProcess().ok()) std::exit(6);   // still refused
+        exitWithEvaluatorRefusal();
+      },
+      ::testing::ExitedWithCode(0), "");
+}
+
+TEST(FillProcess, AHostThatRegisteredOnlyAnIngressKindCannotEnter) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+      {
+        engine::IngressRegistry::registerIngress(
+            "test.feed", [](engine::EngineRegistries&, const engine::IngressParams&)
+                             -> std::unique_ptr<engine::IIngressSource> { return nullptr; });
+        const auto st = enterFillProcess();
+        if (st.ok() || st.ToString().find("test.feed") == std::string::npos) std::exit(3);
         exitWithEvaluatorRefusal();
       },
       ::testing::ExitedWithCode(0), "");

@@ -26,6 +26,7 @@
 
 #include "krn/data/FillProcess.hpp"
 #include "krn/data/RegionEvaluator.hpp"
+#include "krn/data/ReplaySource.hpp"
 
 using namespace krn;
 using namespace krn::data;
@@ -90,6 +91,10 @@ protected:
   }
 
   RegionEvaluatorOptions opts;
+
+  SymbolTable& syms() { return syms_; }
+  SymbolTable& venues() { return venues_; }
+  WindowedL1Store& l1() { return *l1_; }
 
 private:
   SymbolTable syms_, venues_;
@@ -193,7 +198,6 @@ TEST_F(RegionEvaluatorTest, BucketsAFilterDropsAreAnsweredEmptyNotNoData) {
 
 TEST_F(RegionEvaluatorTest, BucketsAfterTheLastDataOfARunAreNoData) {
   // The window is recorded through 30m, but the trades stop at 12m.
-  store({{0, 30}});
   WindowedL1Store& s = store({});
   s.windows = {Interval{at(0), at(30)}};
   s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(12)));
@@ -331,6 +335,15 @@ TEST_F(RegionEvaluatorTest, ANodeThatDeclaresWarmupReportingButNeverReportsIsUnf
   EXPECT_NE(r->refusals[0].find("FillTestSilent"), std::string::npos) << r->refusals[0];
 }
 
+TEST_F(RegionEvaluatorTest, ASecondEngineInTheProcessIsAStatusNotAnException) {
+  store({{0, 30}});
+  ReplaySource held(ReplaySource::Options{});   // another evaluation's engine
+  auto r = eval(windowMax(), {time(at(10), at(11) - 1)});
+  ASSERT_FALSE(r.ok());
+  EXPECT_TRUE(r.status().IsInvalid()) << r.status().ToString();
+  EXPECT_NE(r.status().ToString().find("one evaluation at a time"), std::string::npos);
+}
+
 // ---------------------------------------------------------------------------
 // Not yet (ENC-1876), and malformed requests
 // ---------------------------------------------------------------------------
@@ -357,6 +370,18 @@ TEST_F(RegionEvaluatorTest, MalformedRangesAreRefused) {
                   .status()
                   .IsInvalid())
       << "a FLOAT64 bound on an INT64 key";
+}
+
+TEST(RegionEvaluatorKeys, TheFilterKeepsABucketWhoseSpanOverlapsTheRange) {
+  constexpr std::int64_t g = 60;
+  // [lo, hi] = [100, 200]. Buckets [40, 100) and [200, 260) sit on its edges.
+  EXPECT_FALSE(regionKeepsBucket(40, g, 100, 200)) << "ends exactly at lo";
+  EXPECT_TRUE(regionKeepsBucket(41, g, 100, 200)) << "straddles lo";
+  EXPECT_TRUE(regionKeepsBucket(100, g, 100, 200));
+  EXPECT_TRUE(regionKeepsBucket(200, g, 100, 200)) << "starts at hi";
+  EXPECT_FALSE(regionKeepsBucket(201, g, 100, 200));
+  EXPECT_TRUE(regionKeepsBucket(kI64Min, g, kI64Min, kI64Max)) << "no overflow at the ends";
+  EXPECT_TRUE(regionKeepsBucket(kI64Max - g, g, kI64Min, kI64Max));
 }
 
 TEST(RegionEvaluatorKeys, TheEventTimeKeyIsTheBucketStartInNanoseconds) {
