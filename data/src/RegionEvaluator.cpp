@@ -157,6 +157,7 @@ public:
   // is asked after each capture, on this thread.
   arrow::Status replayUntil(const IL1Store& l1, const std::string& symbol, RecordKind kind,
                             std::int64_t from, std::int64_t to, std::function<bool()> done) {
+    stop_.store(false, std::memory_order_relaxed);
     stopWhen_ = std::move(done);
     arrow::Status st = replay(l1, symbol, kind, from, to);
     stopWhen_ = nullptr;
