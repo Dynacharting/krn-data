@@ -27,12 +27,16 @@
 
 #include "krn/data/IHistoryBackend.hpp"
 #include "krn/data/IngestWindows.hpp"
+#include "krn/data/L1Select.hpp"
 
 namespace krn::data::native {
 
-// `[A-Za-z_][A-Za-z0-9_]*` or Invalid. The database name is spliced into SQL
-// as an identifier, and an identifier cannot be quoted the way a literal is.
-arrow::Status checkIdentifier(std::string_view name);
+// The SELECT renderer and its helpers live in L1Select.hpp, which names no
+// clickhouse-cpp type, so the planner and `krn_shim_sql_lint` render the same
+// text the store sends (ENC-1772). Re-exported here under their ENC-1771 names.
+using ::krn::data::checkIdentifier;
+using ::krn::data::projectedSchema;
+using ::krn::data::selectSql;
 
 // The rows `krn::data::isComplete` needs for one (symbol, kind): projection
 // plus WHERE on the key prefix, nothing else — the version resolution and the
@@ -44,19 +48,6 @@ std::string ingestWindowsSql(std::string_view database, std::string_view symbol,
 // column's name, type and DateTime64 precision rather than trusting position.
 arrow::Status appendIngestWindowRows(const clickhouse::Block& block,
                                      std::vector<IngestWindowRow>& out);
-
-// The canonical schema of `kind` restricted to `columns`, in schema order,
-// with the schema's metadata. Empty `columns` returns `schemaFor(kind)`
-// itself. An unknown or repeated name is Invalid.
-arrow::Result<std::shared_ptr<arrow::Schema>> projectedSchema(
-    RecordKind kind, const std::vector<std::string>& columns);
-
-// The SELECT for `sel` over `schema`'s columns (from projectedSchema).
-// Invalid for an empty symbol list, an empty or inverted range, or a kind
-// with no readable L1 table.
-arrow::Result<std::string> selectSql(std::string_view database, const Selection& sel,
-                                     const arrow::Schema& schema,
-                                     std::uint64_t blockRows);
 
 // One native block -> one canonical Arrow batch of `schema`. The block's
 // columns must be exactly `schema`'s, by name and in order, each of the
