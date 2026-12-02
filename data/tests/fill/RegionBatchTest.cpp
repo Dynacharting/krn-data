@@ -178,12 +178,14 @@ TEST_F(RegionBatchTest, AnOhlcViewIsByteIdenticalToItsTreesAloneAndReadsL1Once) 
 TEST_F(RegionBatchTest, SplitWarmupVerdictsStayByteIdentical) {
   // One run of three recorded windows. With no span the replay starts at
   // 25m with no values; then 20m (300), 10m (900), 0 (1500), after which
-  // the data has run out and the rest go a bucket at a time.
+  // the data has run out and the rest go a bucket at a time. A raw
+  // lastPrice is warm from the first tick (krn-common ENC-1905: per-field
+  // warm-up), so a tree that needs no values is warm at 25m.
   store({{0, 10}, {10, 20}, {20, 40}});
   const auto range = std::vector<RegionKeyRange>{timeRange(at(25), at(35) - 1)};
   auto reqs = requests({
-      {testBucket("FillTestBucket", 0), range},      // warm at 20m
-      {testBucket("FillTestBucket", 300), range},    // warm at 20m, with the first
+      {testBucket("FillTestBucket", 0), range},      // warm at 25m: no widening
+      {testBucket("FillTestBucket", 300), range},    // warm at 20m: one widening
       {testBucket("FillTestBucket", 420), range},    // widens once more: 10m
       {testBucket("FillTestSilent", 0), range},      // unreported: unfillable
       {testBucket("FillTestBucket", 1500), range},   // warm at 0 while two stay cold
@@ -200,7 +202,8 @@ TEST_F(RegionBatchTest, SplitWarmupVerdictsStayByteIdentical) {
   for (std::size_t i : {0u, 1u, 2u, 4u, 5u, 6u}) {
     ASSERT_TRUE((*batch)[i].ok()) << i << ": " << (*batch)[i].status().ToString();
   }
-  EXPECT_EQ((*batch)[0]->stats.widenings, 1u);
+  EXPECT_EQ((*batch)[0]->stats.widenings, 0u);
+  EXPECT_EQ((*batch)[1]->stats.widenings, 1u);
   EXPECT_EQ((*batch)[2]->stats.widenings, 2u);
   EXPECT_EQ((*batch)[4]->stats.widenings, 3u);
   EXPECT_TRUE((*batch)[4]->notIngested.empty());
@@ -215,7 +218,9 @@ TEST_F(RegionBatchTest, ColdBucketVerdictsStayByteIdentical) {
   // ENC-1901: trees whose region buckets turn out cold after the tail widen
   // alone, as each would on its own; the rest keep the shared engine's answer.
   // FillTestColdFirst emits outputs coldFrom+1 .. warmValues-1 cold, with the
-  // ledger satisfied. One run: [0, 10m), [10m, 20m), [20m, 40m).
+  // ledger satisfied. One run: [0, 10m), [10m, 20m), [20m, 40m). A raw
+  // lastPrice is warm from the first tick (krn-common ENC-1905), so the
+  // replay's first attempt, from 25m, can already be warm.
   auto coldFirst = [](std::uint64_t warm, std::uint64_t from) {
     return R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":)" +
            std::to_string(warm) + R"(,"coldFrom":)" + std::to_string(from) + "}]}";
@@ -223,11 +228,11 @@ TEST_F(RegionBatchTest, ColdBucketVerdictsStayByteIdentical) {
   store({{0, 10}, {10, 20}, {20, 40}});
   const auto range = std::vector<RegionKeyRange>{timeRange(at(25), at(35) - 1)};
   auto reqs = requests({
-      {coldFirst(0, 0), range},       // never cold: warm from 20m (the ledger's count)
+      {coldFirst(0, 0), range},       // never cold: warm from 25m, no widening
       {coldFirst(400, 0), range},     // minute 25 cold from 20m: 10m
       {coldFirst(1000, 0), range},    // still cold from 10m: 0
       {coldFirst(2000, 0), range},    // cold to the run's start: 25..33 no data
-      {coldFirst(700, 600), range},   // cold interior from 20m (30, 31): 10m
+      {coldFirst(400, 300), range},   // cold interior from 25m (30, 31): 20m (25, 26), 10m
       {ohlc("max"), range},           // another cohort (a span)
   });
   auto batch = evaluateRegions(*l1_, reqs, opts);
@@ -237,7 +242,7 @@ TEST_F(RegionBatchTest, ColdBucketVerdictsStayByteIdentical) {
     ASSERT_FALSE((*batch)[i]->unfillable) << i;
     for (const auto& rec : (*batch)[i]->records) EXPECT_TRUE(rec.value.warm) << i;
   }
-  EXPECT_EQ((*batch)[0]->stats.widenings, 1u);
+  EXPECT_EQ((*batch)[0]->stats.widenings, 0u);
   EXPECT_EQ((*batch)[1]->stats.widenings, 2u);
   EXPECT_EQ((*batch)[2]->stats.widenings, 3u);
   EXPECT_EQ((*batch)[3]->stats.widenings, 3u);
