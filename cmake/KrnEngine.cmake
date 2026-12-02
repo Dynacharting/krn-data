@@ -41,9 +41,9 @@ endif()
 
 include(FetchContent)
 
-# krn is declared by krn-common and by nobody else. A krn declared or fetched
-# before this point would win FetchContent's first-declaration rule and
-# silently replace krn-common's pin.
+# krn is declared by krn-common and by nobody else. Catch a krn already
+# fetched here; an earlier bare Declare (which would win FetchContent's
+# first-declaration rule) is caught by the engine HEAD check below.
 FetchContent_GetProperties(krn)
 if (krn_POPULATED)
   message(FATAL_ERROR
@@ -137,10 +137,14 @@ if (NOT TARGET krn_connector_market)
   message(FATAL_ERROR
     "krn-data: krn-common ${_kd_chead} defines no krn_connector_market")
 endif()
-# krn-common's server is not krn-data's to build.
-if (TARGET krn_server)
-  set_target_properties(krn_server PROPERTIES EXCLUDE_FROM_ALL ON)
-endif()
+# Neither is built by `all`: krn-common's server is not krn-data's to build,
+# and the plugin is built only as a dependency of whatever links it (krn_fill,
+# ENC-1773/1775). Nothing here links it yet.
+foreach (_kd_t IN ITEMS krn_server krn_connector_market)
+  if (TARGET ${_kd_t})
+    set_target_properties(${_kd_t} PROPERTIES EXCLUDE_FROM_ALL ON)
+  endif()
+endforeach()
 
 # ---- The engine defines exactly its library targets (krn's consumed-mode
 # guard, ENC-1553), checked from here as the engine's own consumer smoke does.
