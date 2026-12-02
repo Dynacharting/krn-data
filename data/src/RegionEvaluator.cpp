@@ -188,7 +188,7 @@ arrow::Result<std::vector<OutputKeyScalar>> readOutputKey(const std::vector<Outp
 
 arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionRequest& req,
                                            const RegionEvaluatorOptions& opts) {
-  if (false && !inFillProcess()) {
+  if (!inFillProcess()) {
     return arrow::Status::Invalid(
         "the region evaluator runs only in the krn_fill process: call enterFillProcess() "
         "first (chart fill SPEC D-e, §2.4 item 3)");
