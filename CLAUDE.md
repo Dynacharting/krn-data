@@ -69,6 +69,17 @@ the plugin-written registries on construction. Live check: `STACK_PORT_OFFSET=<n
 build/data/krn_replay --symbol NVDA --kind trades --day YYYYMMDD` replays twice and compares
 the captured bytes. Exit 0 identical with no timer armed, 1 a finding, 2 could not run.
 
+Planner and lint (ENC-1772): `L1Planner.hpp` maps a region's event_time range plus the
+tree's summed warm-up span to selections over ONE table (`trades`, or `book_events` when any
+declared source is MBO: D-i), and answers never-ingested warm-up as `notIngested` sub-ranges,
+never an error (D-p, Nick 18:59Z). Its inputs are plain values; wiring krn's `analyzeFill`
+and the components' declared L1 sources into it is ENC-1774's. `SqlLint.hpp` is an allowlist
+(projection of bare columns, WHERE on symbol / ts_event / provider_seq, the sort-key ORDER BY,
+`max_block_size`); `ClickHouseL1Store` lints every statement before sending it, and ctest runs
+`krn_shim_sql_lint` over the planner's generated statements and the fixtures in
+`data/tests/fixtures/sql_lint/` (one `WILL_FAIL`). Its aggregate names are generated from
+`data/schema/clickhouse_aggregates.txt` at configure time.
+
 This repo's names are `KRN_DATA_BUILD_*` (options) and `KRN_DATA_KRN_*` (the pin). Never
 add a `KRN_BUILD_*` option here, and never reuse the engine data layer's
 `KRN_DATA_ARROW_*`, `KRN_DATA_DBN_*` or `KRN_DATA_TEST_*` names for anything else.
