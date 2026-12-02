@@ -38,10 +38,9 @@
 //      the tree is warm is NO DATA (not-ingested; D-p, Nick 18:59Z). Warm is
 //      monotone (Fillability.hpp), so nothing after that is judged again.
 //   5. The rest of the segment is replayed. A window hands a bucket on only
-//      when a later value arrives, so the replay continues past the
-//      segment's last bucket, a bucket width at a time inside the same run,
-//      until an output keyed after that bucket appears or the run ends — as
-//      live would show it at that point in the data.
+//      when a later value arrives, and a value may pass through every window
+//      of the tree, so the replay continues past the segment's last bucket
+//      by the tree's summed span, inside the same run, in one read.
 //   6. The FILTER (D-l, at the end): an output is returned iff its bucket's
 //      span overlaps [lo, hi] and the bucket was computed warm inside one
 //      segment. Every emission of such a bucket is returned, in order, with
@@ -52,13 +51,14 @@
 //      inclusive ranges over the event-time key, so a marker never covers a
 //      returned bucket (treaty "RECORDS WIN"). A computed bucket with no
 //      output is answered empty and is not marked: its data was ingested.
-//      "Computed" ends at the stream's furthest output (its key plus one
-//      bucket): a bucket is computed when every input it depends on was
-//      ingested (treaty RegionEnd.not_ingested), and the later value that
-//      hands a window's bucket on is one of them. So at the end of a run of
-//      coverage, buckets after the last output that never emitted are no
-//      data, not empty: nothing shows whether they were quiet or never handed
-//      on.
+//      A bucket is computed when every input it depends on was ingested
+//      (treaty RegionEnd.not_ingested), and the later value that hands a
+//      window's bucket on is one of them. So a bucket [b, b + g) counts as
+//      computed (SETTLED) when the stream has emitted at or after its key, or
+//      when input reached the engine through b + g + span. Only at the end
+//      of a run of coverage can a bucket be neither: one that emitted nothing
+//      there is no data, not empty, since nothing shows whether it was quiet
+//      or never handed on.
 //
 // A RECORD MAY BE KEYED JUST BELOW `lo`: the bucket straddling the lower edge
 // (ruling above; treaty's wording is ENC-1877).
@@ -157,6 +157,11 @@ struct RegionEvaluatorOptions {
 // (ENC-1876); the store's own errors and findings, passed through.
 arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionRequest& req,
                                            const RegionEvaluatorOptions& opts);
+
+// THE OUTPUT-KEY FILTER for a gridded key: whether the bucket [v, v + grid)
+// overlaps the inclusive [lo, hi] (ruling on ENC-1774, option 1: the same at
+// both edges, so a bucket straddling `lo` is kept). Overflow-safe for any lo.
+bool regionKeepsBucket(std::int64_t v, std::int64_t grid, std::int64_t lo, std::int64_t hi);
 
 // THE ONE PLACE AN OUTPUT'S KEY VALUES ARE READ: one value per key, in
 // `keys` order. The event-time key is the bucket start in ns; an output with

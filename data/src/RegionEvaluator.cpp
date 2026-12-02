@@ -175,6 +175,11 @@ std::int64_t widenOneWindow(std::int64_t start, const Interval& run,
 
 }  // namespace
 
+bool regionKeepsBucket(std::int64_t v, std::int64_t grid, std::int64_t lo, std::int64_t hi) {
+  if (v > hi) return false;
+  return v > satSub(lo, grid);   // v + grid > lo, without overflow
+}
+
 arrow::Result<std::vector<OutputKeyScalar>> readOutputKey(const std::vector<OutputKey>& keys,
                                                           const StreamValue& sv) {
   std::vector<OutputKeyScalar> out;
