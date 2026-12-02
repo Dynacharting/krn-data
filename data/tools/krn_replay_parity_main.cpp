@@ -550,9 +550,12 @@ int main(int argc, char** argv) {
   std::string path;
   bool falsify = false;
   for (int i = 1; i < argc; ++i) {
+    if (std::string(argv[i]) == "--falsify-wallclock") falsify = true;
+  }
+  for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--falsify-wallclock") {
-      falsify = true;
+      continue;
     } else if (path.empty() && a.rfind("--", 0) != 0) {
       path = a;
     } else {
