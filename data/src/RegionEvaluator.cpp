@@ -341,7 +341,21 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
       if (it->eventTime) {
         lo = r.lo.i64;
         hi = r.hi.i64;
+        continue;
       }
+      if (it->grid) {
+        const OutputKeyScalar& gr = *it->grid;
+        const bool ok = gr.arm == want && (want == OutputKeyScalar::Arm::Int64
+                                               ? gr.i64 > 0
+                                               : std::isfinite(gr.f64) && gr.f64 > 0.0);
+        if (!ok) {
+          return arrow::Status::Invalid("the key '", r.key,
+                                        "' declares a grid that is not a positive finite value "
+                                        "of its dtype");
+        }
+      }
+      keyFilters.push_back(
+          KeyFilter{static_cast<std::size_t>(it - res.keys.begin()), r.lo, r.hi});
     }
   }
 
@@ -464,6 +478,11 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
           maxKey = maxKey ? std::max(*maxKey, v) : v;
           if (v < *warmFrom || v >= bEnd) continue;   // not computed warm here
           if (!regionKeepsBucket(v, g, lo, hi)) continue;   // outside the region
+          const bool inOthers =
+              std::all_of(keyFilters.begin(), keyFilters.end(), [&](const KeyFilter& f) {
+                return regionKeepsKey(res.keys[f.idx], key[f.idx], f.lo, f.hi);
+              });
+          if (!inOthers) continue;   // outside another key's range
           res.records.push_back(RegionRecord{std::move(key), sv});
         }
         // SETTLED: a bucket is computed when every input it depends on was
