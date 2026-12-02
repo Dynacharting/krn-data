@@ -486,7 +486,7 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
           maxKey = maxKey ? std::max(*maxKey, v) : v;
           if (v < *warmFrom || v >= bEnd) continue;          // not computed here
           if (!regionKeepsBucket(v, g, lo, hi)) continue;    // outside the region
-          if (false && !sv.warm) cold.insert(floorTo(v, g));
+          if (!sv.warm) cold.insert(floorTo(v, g));
           keyed.emplace_back(std::move(key), &sv);
         }
         if (!cold.empty() && wider < start) {
