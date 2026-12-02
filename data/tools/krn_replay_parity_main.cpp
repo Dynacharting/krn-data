@@ -212,7 +212,8 @@ std::optional<Recording> readRecording(const std::string& path) {
     if (!isPriced(type)) continue;
     if (!midnight) return bad("a priced message before the session date");
     if (!m.HasMember("stockLocate") || !m["stockLocate"].IsUint64() ||
-        !m.HasMember("timestamp") || !m["timestamp"].IsInt64() ||
+        !m.HasMember("timestamp") || !m["timestamp"].IsUint64() ||
+        m["timestamp"].GetUint64() >= 86'400'000'000'000ULL ||
         !m.HasMember("price") || !m["price"].IsString() ||
         !m.HasMember("shares") || !m["shares"].IsUint64())
       return bad("a priced message without stockLocate/timestamp/price/shares");
@@ -472,11 +473,14 @@ bool antiVacuous(const Recording& rec, const RunResult& replay) {
 }
 
 int run(const std::string& path, bool falsify) {
+  // Under WILL_FAIL any non-zero exit is a pass, so a falsification that could
+  // not run must exit 0 (red), never 2.
+  const int couldNotRun = falsify ? 0 : kExitCouldNotRun;
   const auto rec = readRecording(path);
-  if (!rec) return kExitCouldNotRun;
+  if (!rec) return couldNotRun;
   if (rec->ticks.empty()) {
     std::fprintf(stderr, "krn_replay_parity: %s holds no priced message\n", path.c_str());
-    return kExitCouldNotRun;
+    return couldNotRun;
   }
   registerBuiltinFunctions();
   registerBuiltinNodeTypes();
@@ -487,7 +491,7 @@ int run(const std::string& path, bool falsify) {
     replay = runReplay(*rec);
   } catch (const std::exception& ex) {
     std::fprintf(stderr, "krn_replay_parity: %s\n", ex.what());
-    return kExitCouldNotRun;
+    return couldNotRun;
   }
 
   std::printf("recording %s: session %s, %zu ticks, symbols", path.c_str(),
