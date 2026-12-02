@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -104,7 +105,7 @@ public:
     try {
       chain_ = tree::buildForRequest(tree, deps, responder_);
     } catch (const std::exception& e) {
-      return arrow::Status::Invalid("the tree does not build: ", e.what());
+      return asRequestError(arrow::Status::Invalid("the tree does not build: ", e.what()));
     }
     return arrow::Status::OK();
   }
@@ -235,12 +236,12 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
         "first (chart fill SPEC D-e, §2.4 item 3)");
   }
   if (req.tree == nullptr || !req.tree->IsObject()) {
-    return arrow::Status::Invalid("a region request carries no tree object");
+    return asRequestError(arrow::Status::Invalid("a region request carries no tree object"));
   }
   const rapidjson::Value& tree = *req.tree;
   const auto sk = tree.FindMember("streamKey");
   if (sk == tree.MemberEnd() || !sk->value.IsString() || sk->value.GetStringLength() == 0) {
-    return arrow::Status::Invalid("the tree names no streamKey");
+    return asRequestError(arrow::Status::Invalid("the tree names no streamKey"));
   }
   const std::string symbol = sk->value.GetString();
 
@@ -256,7 +257,7 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
     try {
       res.keys = tree::resolveOutputKeys(tree);
     } catch (const std::exception& e) {
-      if (fa.fillable()) return arrow::Status::Invalid("the tree does not build: ", e.what());
+      if (fa.fillable()) return asRequestError(arrow::Status::Invalid("the tree does not build: ", e.what()));
     }
   }
   for (const auto& r : fa.refusals) res.refusals.push_back(describe(r));
@@ -297,8 +298,8 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
 
   const OutputKey& et = res.keys[static_cast<std::size_t>(etIdx)];
   if (!et.grid || et.grid->arm != OutputKeyScalar::Arm::Int64 || et.grid->i64 <= 0) {
-    return arrow::Status::Invalid("the event-time key '", et.name,
-                                  "' declares no positive int64 grid");
+    return asRequestError(arrow::Status::Invalid("the event-time key '", et.name,
+                                  "' declares no positive int64 grid"));
   }
   const std::int64_t g = et.grid->i64;
 
@@ -318,28 +319,28 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
       const auto it = std::find_if(res.keys.begin(), res.keys.end(),
                                    [&](const OutputKey& k) { return k.name == r.key; });
       if (it == res.keys.end()) {
-        return arrow::Status::Invalid("a range names the key '", r.key,
-                                      "', which the stream does not declare");
+        return asRequestError(arrow::Status::Invalid("a range names the key '", r.key,
+                                      "', which the stream does not declare"));
       }
       if (!named.insert(r.key).second) {
-        return arrow::Status::Invalid("a range names the key '", r.key, "' twice");
+        return asRequestError(arrow::Status::Invalid("a range names the key '", r.key, "' twice"));
       }
       if (it->kind != OutputKey::Kind::Ordered) {
-        return arrow::Status::Invalid("the key '", r.key, "' is categorical, not rangeable");
+        return asRequestError(arrow::Status::Invalid("the key '", r.key, "' is categorical, not rangeable"));
       }
       const auto want = it->dtype == OutputKey::Dtype::Int64 ? OutputKeyScalar::Arm::Int64
                                                              : OutputKeyScalar::Arm::Float64;
       if (r.lo.arm != want || r.hi.arm != want) {
-        return arrow::Status::Invalid("a bound of the key '", r.key,
-                                      "' does not match its dtype");
+        return asRequestError(arrow::Status::Invalid("a bound of the key '", r.key,
+                                      "' does not match its dtype"));
       }
       if (want == OutputKeyScalar::Arm::Float64 &&
           (!std::isfinite(r.lo.f64) || !std::isfinite(r.hi.f64))) {
-        return arrow::Status::Invalid("a bound of the key '", r.key, "' is not finite");
+        return asRequestError(arrow::Status::Invalid("a bound of the key '", r.key, "' is not finite"));
       }
       const bool inverted = want == OutputKeyScalar::Arm::Int64 ? r.lo.i64 > r.hi.i64
                                                                 : r.lo.f64 > r.hi.f64;
-      if (inverted) return arrow::Status::Invalid("the range of the key '", r.key, "' has lo > hi");
+      if (inverted) return asRequestError(arrow::Status::Invalid("the range of the key '", r.key, "' has lo > hi"));
       if (it->eventTime) {
         lo = r.lo.i64;
         hi = r.hi.i64;
@@ -351,9 +352,9 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
                                                ? gr.i64 > 0
                                                : std::isfinite(gr.f64) && gr.f64 > 0.0);
         if (!ok) {
-          return arrow::Status::Invalid("the key '", r.key,
-                                        "' declares a grid that is not a positive finite value "
-                                        "of its dtype");
+          return asRequestError(arrow::Status::Invalid(
+              "the key '", r.key,
+              "' declares a grid that is not a positive finite value of its dtype"));
         }
       }
       keyFilters.push_back(
@@ -383,8 +384,8 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
   constexpr std::int64_t kEdge = std::int64_t{1} << 62;
   constexpr std::int64_t kMaxGrid = std::int64_t{1} << 60;
   if (evLo <= evHi && (evLo < -kEdge || evHi > kEdge || g > kMaxGrid)) {
-    return arrow::Status::Invalid("the event-time range [", evLo, ", ", evHi,
-                                  "] is too close to the int64 bounds to bucket");
+    return asRequestError(arrow::Status::Invalid("the event-time range [", evLo, ", ", evHi,
+                                  "] is too close to the int64 bounds to bucket"));
   }
 
   std::vector<Interval> computed;   // bucket spans computed warm, half-open
@@ -523,6 +524,17 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
   }
   if (!done && cursor <= hi) res.notIngested.push_back(EventTimeRange{cursor, hi});
   return res;
+}
+
+arrow::Status asRequestError(arrow::Status s) {
+  if (s.ok()) return s;
+  return arrow::Status(s.code(), s.message(), std::make_shared<RequestErrorDetail>());
+}
+
+bool isRequestError(const arrow::Status& s) {
+  if (s.ok()) return false;
+  const auto& d = s.detail();
+  return d != nullptr && std::string_view(d->type_id()) == RequestErrorDetail::kTypeId;
 }
 
 }  // namespace krn::data

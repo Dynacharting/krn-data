@@ -164,8 +164,24 @@ struct RegionEvaluatorOptions {
 // the process is not the fill process; a finding when an output lacks a
 // declared key's valid value; the store's own errors and findings, passed
 // through.
+//
+// A status that is the REQUEST's fault (a malformed range, a tree that does
+// not build) is tagged `asRequestError`; every other status (the store, the
+// replay, the process, a finding) is not. krn_fill answers the first REJECTED
+// and the rest FAILED (ENC-1775), so a retryable failure (a re-ingest racing
+// the read) is never a permanent refusal.
 arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionRequest& req,
                                            const RegionEvaluatorOptions& opts);
+
+class RequestErrorDetail : public arrow::StatusDetail {
+public:
+  const char* type_id() const override { return kTypeId; }
+  std::string ToString() const override { return "the region request's own fault"; }
+  static constexpr const char* kTypeId = "krn::data::RequestErrorDetail";
+};
+// Tags `s` (unchanged when OK) / whether `s` carries the tag.
+arrow::Status asRequestError(arrow::Status s);
+bool isRequestError(const arrow::Status& s);
 
 // THE OUTPUT-KEY FILTER for a gridded key: whether the bucket [v, v + grid)
 // overlaps the inclusive [lo, hi] (ruling on ENC-1774, option 1: the same at
