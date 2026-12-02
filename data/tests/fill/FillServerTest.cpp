@@ -401,6 +401,10 @@ TEST_F(FillServerTest, AnUnfillableTreeIsRegionErrorUnfillable) {
   EXPECT_EQ(std::string(d["error"]["manifestHash"].GetString()), "h-u");
   EXPECT_NE(std::string(d["error"]["message"].GetString()).find("unfillable"), std::string::npos);
 
+  // An undeclared node type is unfillable, never guessed (§2.4 item 1).
+  c.send(request("u1", "FILL", R"({"field":"lastPrice","pipeline":[{"type":"NoSuchNode"}]})", ""));
+  EXPECT_EQ(errorCode(readAnswer(c)), "REGION_ERROR_CODE_UNFILLABLE");
+
   // A tree with no event-time key is unfillable too (D-l).
   c.send(request("u2", "FILL", R"({"field":"lastPrice"})", ""));
   EXPECT_EQ(errorCode(readAnswer(c)), "REGION_ERROR_CODE_UNFILLABLE");
@@ -469,8 +473,10 @@ TEST_F(FillServerTest, AMalformedRequestIsRegionErrorRejectedAndAttributed) {
                R"({"key":"time","lo":{"float64Value":1.5},"hi":{"float64Value":2.5}})"),
        "f"},   // an arm that does not match the dtype
       {request("x", "FILL", tree, R"({"key":"time","lo":{"int64Value":"12x"},"hi":{}})"), "x"},
-      {request("bad", "FILL", R"({"field":"lastPrice","pipeline":[{"type":"NoSuchNode"}]})", ""),
-       "bad"},   // a tree that does not build
+      {request("bad", "FILL",
+               R"({"field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000,"latenessMs":-1},{"type":"VectorReducer","fn":"max"}]})",
+               ""),
+       "bad"},   // a tree that does not build (§2.7 B1)
   };
   for (const auto& k : cases) {
     c.send(k.frame);
