@@ -345,16 +345,114 @@ TEST_F(RegionEvaluatorTest, ASecondEngineInTheProcessIsAStatusNotAnException) {
 }
 
 // ---------------------------------------------------------------------------
-// Not yet (ENC-1876), and malformed requests
+// (H): a second, plugin-declared ORDERED key, from the ENC-1834 carrier
+// (ENC-1876)
 // ---------------------------------------------------------------------------
+//
+// `FillTestPriced` buckets by event time (1 minute) and declares `price`
+// (FLOAT64, grid 0.25) beside it, stamping each value's trade price. The n-th
+// second after kT0 trades at n + 1 dollars, so over minutes [10, 15) the
+// prices are 601..900, one record each, and price p is keyed to the minute of
+// second p - 1.
 
-TEST_F(RegionEvaluatorTest, ANonEventTimeKeyIsNotImplementedUntilEnc1876) {
-  store({{0, 30}});
-  auto r = eval(testBucket("FillTestPriced", 0), {time(at(10), at(11) - 1)});
-  ASSERT_FALSE(r.ok());
-  EXPECT_TRUE(r.status().IsNotImplemented()) << r.status().ToString();
-  EXPECT_NE(r.status().ToString().find("ENC-1876"), std::string::npos);
+namespace {
+
+RegionKeyRange price(double lo, double hi) {
+  return RegionKeyRange{"price", OutputKeyScalar::ofFloat64(lo), OutputKeyScalar::ofFloat64(hi)};
 }
+
+// Every record's key tuple as (minute after kT0, price), checking the tuple's
+// shape on the way.
+std::set<std::pair<std::int64_t, double>> timePrice(const RegionResult& r) {
+  std::set<std::pair<std::int64_t, double>> out;
+  for (const auto& rec : r.records) {
+    EXPECT_EQ(rec.key.size(), 2u);
+    if (rec.key.size() != 2) continue;
+    EXPECT_EQ(rec.key[0].arm, OutputKeyScalar::Arm::Int64);
+    EXPECT_EQ(rec.key[1].arm, OutputKeyScalar::Arm::Float64);
+    out.emplace((rec.key[0].i64 - kT0) / kMinNs, rec.key[1].f64);
+  }
+  return out;
+}
+
+// The (minute, price) tuples for the prices [from, to].
+std::set<std::pair<std::int64_t, double>> expectedPrices(int from, int to) {
+  std::set<std::pair<std::int64_t, double>> out;
+  for (int p = from; p <= to; ++p) out.emplace((p - 1) / 60, double(p));
+  return out;
+}
+
+const char* kPriced =
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestPriced","periodMs":60000,"tick":0.25}]})";
+
+}  // namespace
+
+TEST_F(RegionEvaluatorTest, HShapedTreeFilteredToAPriceSubRangeReturnsExactlyTheKeysInRange) {
+  store({{0, 30}});
+  auto r = eval(kPriced, {time(at(10), at(15) - 1), price(700.0, 750.0)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  ASSERT_FALSE(r->unfillable);
+  ASSERT_EQ(r->keys.size(), 2u);
+  EXPECT_TRUE(r->keys[0].eventTime);
+  EXPECT_EQ(r->keys[1].name, "price");
+  EXPECT_EQ(r->keys[1].kind, OutputKey::Kind::Ordered);
+  EXPECT_EQ(r->keys[1].dtype, OutputKey::Dtype::Float64);
+
+  // Exactly the keys in range: prices 700..750, at their own minutes (11, 12).
+  EXPECT_EQ(timePrice(*r), expectedPrices(700, 750));
+  EXPECT_EQ(r->records.size(), 51u) << "one emission per value, none dropped or duplicated";
+  // A price key outside the range never returns.
+  for (const auto& rec : r->records) {
+    EXPECT_GE(rec.key[1].f64, 700.0);
+    EXPECT_LE(rec.key[1].f64, 750.0);
+  }
+  // The price range filters outputs only: the event-time range was computed
+  // whole, so nothing in it is not-ingested.
+  EXPECT_TRUE(r->notIngested.empty());
+}
+
+TEST_F(RegionEvaluatorTest, HShapedTreeWithAnUnboundedPriceRangeReturnsEveryKey) {
+  store({{0, 30}});
+  // Not named: the key's whole range (D-l).
+  auto unnamed = eval(kPriced, {time(at(10), at(15) - 1)});
+  ASSERT_TRUE(unnamed.ok()) << unnamed.status().ToString();
+  EXPECT_EQ(timePrice(*unnamed), expectedPrices(601, 900));
+  EXPECT_EQ(unnamed->records.size(), 300u);
+
+  // Named with the widest finite bounds: the same answer.
+  const double big = std::numeric_limits<double>::max();
+  auto widest = eval(kPriced, {time(at(10), at(15) - 1), price(-big, big)});
+  ASSERT_TRUE(widest.ok()) << widest.status().ToString();
+  EXPECT_EQ(timePrice(*widest), expectedPrices(601, 900));
+  EXPECT_EQ(widest->records.size(), 300u);
+}
+
+TEST_F(RegionEvaluatorTest, HShapedTreeKeepsAPriceBucketStraddlingAnEdge) {
+  store({{0, 30}});
+  // The ruling on ENC-1774 (option 1) for any gridded key: [700, 700.25)
+  // overlaps [700.1, 749.9] and is kept; [750, 750.25) starts above hi.
+  auto r = eval(kPriced, {time(at(10), at(15) - 1), price(700.1, 749.9)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_EQ(timePrice(*r), expectedPrices(700, 749));
+}
+
+TEST_F(RegionEvaluatorTest, ADeclaredKeyWithNoValueOnAnOutputIsAFinding) {
+  store({{0, 30}});
+  // Declares `price`, never stamps it: krn's Responder sends the value with
+  // no key values, and the evaluator neither drops nor keeps it.
+  auto r = eval(
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestUnpriced","periodMs":60000}]})",
+      {time(at(10), at(11) - 1)});
+  ASSERT_FALSE(r.ok());
+  EXPECT_TRUE(isFinding(r.status())) << r.status().ToString();
+  EXPECT_NE(r.status().ToString().find("'time'"), std::string::npos)
+      << "the Responder sends no key values at all, so the first declared key is named: "
+      << r.status().ToString();
+}
+
+// ---------------------------------------------------------------------------
+// Malformed requests
+// ---------------------------------------------------------------------------
 
 TEST_F(RegionEvaluatorTest, MalformedRangesAreRefused) {
   store({{0, 30}});
