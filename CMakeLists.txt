@@ -41,8 +41,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # first; the krn-data bump is then one diff naming both SHAs (plus
 # KRN_DATA_KRN_TARGETS if the engine's consumed-mode targets changed).
 set(_kd_pin_common_repository "https://github.com/Dynacharting/krn-common.git")
-set(_kd_pin_common_commit     "799ee9385d2208443183618defefed713c91f74c")
-set(_kd_pin_commit            "b73328662f8deadb556261370f48dd7a9062869a")
+set(_kd_pin_common_commit     "75a141be07efc06c45d7c9e8c02917e726c14218")
+set(_kd_pin_commit            "b30ace660f3c19120f036c1271a9b92cf71c1bf2")
 set(KRN_DATA_KRN_TARGETS krn_engine krn_host krn_plugin_reference)
 
 # Before D-w this repo fetched krn itself from KRN_DATA_KRN_REPOSITORY. A

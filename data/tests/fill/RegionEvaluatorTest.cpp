@@ -373,7 +373,7 @@ TEST_F(RegionEvaluatorTest, AnUnboundedRegionIsBoundedByWhatL1Holds) {
 
 TEST_F(RegionEvaluatorTest, APlannedCountWidensByWholeIngestedWindows) {
   store({{0, 10}, {10, 20}, {20, 30}});
-  opts.engine.taHistoryMax = 300;   // the tick computer needs 300 records
+  opts.engine.taHistoryMax = 300;   // the tick computer needs 299 records (H - 1)
   // Start = 25m - one window period = 24m: 60 records, cold. Back to the
   // window holding 24m, which starts at 20m: 300 records, warm.
   auto r = eval(windowMax("macd_line"), {time(at(25), at(27) - 1)});
@@ -440,17 +440,18 @@ std::string coldFirst(std::uint64_t n, std::uint64_t from = 0) {
 
 TEST_F(RegionEvaluatorTest, AColdRegionBucketWidensByAWholeWindowUntilWarm) {
   store({{0, 10}, {10, 20}, {20, 30}});
-  // No span: the replay starts at 25m with no record, short of the planned
-  // count, so the ledger widens to 20m (300 values, warm by the ledger). Then
-  // minute 25's outputs are values 301..360, cold (the first 400 are): the
-  // bucket is cold, and the start moves back to 10m (900 values), warm.
+  // No span: the replay starts at 25m, where the ledger is already satisfied
+  // (a raw lastPrice needs no records, krn-common ENC-1905), but minute 25's
+  // outputs are values 1..60, cold: the start moves back to 20m (300 values),
+  // where minute 25's outputs are values 301..360, still cold (the first 400
+  // are), and then to 10m (900 values), warm.
   auto r = eval(coldFirst(400), {time(at(25), at(26) - 1)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
   ASSERT_FALSE(r->unfillable) << (r->refusals.empty() ? "" : r->refusals.front());
   EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{25}));
   EXPECT_EQ(r->records.size(), 60u);
   for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
-  EXPECT_EQ(r->stats.widenings, 2u) << "one for the ledger's count, one for the cold bucket";
+  EXPECT_EQ(r->stats.widenings, 2u) << "both for the cold bucket";
   EXPECT_EQ(r->stats.engines, 3u);
   EXPECT_TRUE(r->notIngested.empty());
 }
@@ -470,7 +471,7 @@ TEST_F(RegionEvaluatorTest, ABucketStillColdWhenTheDataRunsOutIsNotIngested) {
   for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
   ASSERT_EQ(r->notIngested.size(), 1u);
   EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(3), at(7) - 1}));
-  EXPECT_EQ(r->stats.widenings, 1u) << "the ledger's count; then out of data";
+  EXPECT_EQ(r->stats.widenings, 1u) << "the cold bucket; then out of data";
 }
 
 TEST_F(RegionEvaluatorTest, AColdBucketInsideTheRegionSplitsTheComputedSpan) {
@@ -499,8 +500,9 @@ TEST_F(RegionEvaluatorTest, ColdBucketsBetweenWarmOnesAreCutOutOfTheComputedSpan
 
 // The default 1-minute OHLC shape of the ENC-1792 demo (window, then Pack on
 // bucket close). With no record in the minute before the region, the window's
-// first bucket would be the region's first: the ledger's planned record count
-// widens it here (the bit agrees), and the widened answer is the one computed
+// first bucket would be the region's first: the bit (that first bucket is
+// cold) widens it here, the planned record count being 0 for a raw lastPrice
+// under a TumblingWindow (krn-common ENC-1905), and the widened answer is the one computed
 // from all the history at once.
 std::string windowThenPack() {
   return R"({"streamKey":"FILL","field":"lastPrice","emit":"onBucketClose","pipeline":[{"type":"Let","bindings":{"w":{"type":"TumblingWindow","periodMs":60000}},"body":{"type":"Pack","fields":{)"
@@ -537,9 +539,9 @@ TEST_F(RegionEvaluatorTest, TheDemoOhlcShapeWidenedEqualsAllTheHistory) {
 TEST_F(RegionEvaluatorTest, TheDemoOhlcShapeColdToTheRunStartIsNotIngested) {
   // Recorded [0, 30m) but no trade before 20m: minute 20 is the window's
   // first bucket however far back the replay starts. No data, not empty.
-  // (An end-to-end check of the demo shape: the ledger's planned record count
-  // already answers minute 20 here, and the bit agrees; the coldFirst tests
-  // above are the ones only the bit can pass.)
+  // (An end-to-end check of the demo shape: the planned record count is 0
+  // here (krn-common ENC-1905), so the bit answers minute 20; the coldFirst
+  // tests above isolate the bit with a count-free node.)
   WindowedL1Store& s = store({});
   s.windows = {Interval{at(0), at(30)}};
   s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(20), at(30)));
