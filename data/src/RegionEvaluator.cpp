@@ -493,30 +493,49 @@ bool sameReplay(const Tree& a, const Tree& b) {
          a.surviving == b.surviving && sameSegs(a.segments, b.segments);
 }
 
+// What `collect` did with a tree's capture.
+enum class Collected { Done, Widen };
+
 // The filter (step 6) and the settled span (step 7's input) for one tree,
 // from its capture, after the replay of a segment.
-void collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_t warmFrom,
-             std::int64_t bEnd, std::optional<std::int64_t> lastRow) {
+//
+// WARM/COLD (ENC-1901, krn ENC-1839, M4): a region bucket holding ANY cold
+// output is cold, whatever the output's other keys (a cold value's other keys
+// may differ from live's as well). When one is and `canWiden`, nothing is
+// collected and the answer is Widen: the tree starts again one whole ingested
+// window earlier, as the ledger's widening does. Otherwise only warm outputs
+// are records, a cold bucket returns none of its outputs, and it is left out
+// of the computed span, so it is answered as no data (D-p, Nick 18:59Z).
+Collected collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_t warmFrom,
+                  std::int64_t bEnd, std::optional<std::int64_t> lastRow, bool canWiden) {
   RegionResult& res = t.res;
   const std::int64_t g = t.g;
   std::optional<std::int64_t> maxKey;
-  std::vector<RegionRecord> kept;
+  std::set<std::int64_t> cold;
+  std::vector<std::pair<std::vector<OutputKeyScalar>, const StreamValue*>> inRegion;
   for (const StreamValue& sv : captured) {
     auto key = readOutputKey(res.keys, sv);
     if (!key.ok()) {
       t.fail(key.status());
-      return;
+      return Collected::Done;
     }
     const std::int64_t v = (*key)[static_cast<std::size_t>(t.etIdx)].i64;
     maxKey = maxKey ? std::max(*maxKey, v) : v;
     if (v < warmFrom || v >= bEnd) continue;   // not computed warm here
     if (!regionKeepsBucket(v, g, t.lo, t.hi)) continue;   // outside the region
+    if (!sv.warm) cold.insert(floorTo(v, g));
+    inRegion.emplace_back(std::move(*key), &sv);
+  }
+  if (!cold.empty() && canWiden) return Collected::Widen;
+  std::vector<RegionRecord> kept;
+  for (auto& [key, sv] : inRegion) {
+    if (cold.count(floorTo(key[static_cast<std::size_t>(t.etIdx)].i64, g)) != 0) continue;
     const bool inOthers =
         std::all_of(t.keyFilters.begin(), t.keyFilters.end(), [&](const KeyFilter& f) {
-          return regionKeepsKey(res.keys[f.idx], (*key)[f.idx], f.lo, f.hi);
+          return regionKeepsKey(res.keys[f.idx], key[f.idx], f.lo, f.hi);
         });
     if (!inOthers) continue;   // outside another key's range
-    kept.push_back(RegionRecord{std::move(*key), sv});
+    kept.push_back(RegionRecord{std::move(key), *sv});
   }
   for (auto& r : kept) res.records.push_back(std::move(r));
   // SETTLED: a bucket is computed when every input it depends on was
@@ -532,7 +551,15 @@ void collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_t war
   if (maxKey) settledEnd = std::max(settledEnd, *maxKey + g);
   if (lastRow) settledEnd = std::max(settledEnd, floorTo(satSub(*lastRow, t.span), g));
   settledEnd = std::min(settledEnd, bEnd);
-  if (settledEnd > warmFrom) t.computed.push_back(Interval{warmFrom, settledEnd});
+  // Computed: [warmFrom, settledEnd) minus the cold buckets.
+  std::int64_t from = warmFrom;
+  for (const std::int64_t b : cold) {
+    if (b >= settledEnd) break;
+    if (b > from) t.computed.push_back(Interval{from, b});
+    from = std::max(from, b + g);
+  }
+  if (settledEnd > from) t.computed.push_back(Interval{from, settledEnd});
+  return Collected::Done;
 }
 
 // Trees that replay one segment together from one start.
@@ -682,9 +709,22 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     st = eng->replay(l1, t0.symbol, t0.kind, at, std::max(bEnd, tailEnd));
     if (st.IsCancelled() && cancelled(cancel)) return st;
     if (!st.ok()) return failAll(members(warm), st);
+    // A tree with a cold region bucket widens alone, from one whole ingested
+    // window earlier, as it would evaluated on its own; when the run's start
+    // is reached its cold buckets are no data.
+    const std::int64_t wider = widenOneWindow(start, run, t0.surviving);
+    std::vector<std::size_t> widen;
     for (std::size_t s : warm) {
-      collect(*grp.members[s], eng->captured(s), warmFrom, bEnd, eng->lastRowTs());
+      Tree& t = *grp.members[s];
+      t.res.stats.rows += eng->rows();
+      if (collect(t, eng->captured(s), warmFrom, bEnd, eng->lastRowTs(), wider < start) ==
+          Collected::Widen) {
+        ++t.res.stats.widenings;
+        widen.push_back(s);
+      }
     }
+    if (!widen.empty()) again(widen, wider);
+    return arrow::Status::OK();
   }
   for (std::size_t s : warm) grp.members[s]->res.stats.rows += eng->rows();
   return arrow::Status::OK();

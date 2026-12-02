@@ -200,6 +200,8 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
 //     again in a fresh engine, as each would alone: a cold tree that would
 //     widen widens (a fresh engine either way), and one whose data ran out
 //     while another warmed replays the segment again bucket by bucket. A
+//     tree with a cold region bucket after the tail (5a) widens alone the
+//     same way, while the others keep their answers. A
 //     tree that does not build, or turns out unreported, answers alone and
 //     the rest carry on without it.
 //   * Requests in different cohorts are evaluated one cohort after another.
