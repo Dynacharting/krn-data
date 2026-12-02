@@ -61,15 +61,16 @@ private:
 };
 
 // The trees the gate runs: a raw field, two event-time windows, a sampled
-// pulse, and two values the market plugin's tick computer derives (`vwap`,
-// `macd_line`; without those the gate cannot see the plugin's own compute).
+// pulse, and two values the market plugin's tick computer derives (`macd_line` raw, so a
+// duplicated computer shows, and `sma_5` windowed; without them the gate
+// cannot see the plugin's own compute).
 // Keep in step with tools/krn_replay_main.cpp.
 std::vector<std::string> gateRequests(const std::string& sym, bool book) {
   std::vector<std::string> r = {
       R"({"key":1,"streamKey":")" + sym + R"(","field":"lastPrice"})",
-      R"({"key":6,"streamKey":")" + sym + R"(","field":"vwap"})",
+      R"({"key":6,"streamKey":")" + sym + R"(","field":"macd_line"})",
       R"({"key":7,"streamKey":")" + sym +
-          R"(","field":"macd_line","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})",
+          R"(","field":"sma_5","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})",
       R"({"key":2,"streamKey":")" + sym +
           R"(","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})",
       R"({"key":3,"streamKey":")" + sym +

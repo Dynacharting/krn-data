@@ -65,13 +65,13 @@ std::optional<krn::data::TimeRange> utcDay(std::uint32_t yyyymmdd) {
 
 // Keep in step with tests/replay/ReplaySourceTest.cpp: raw fields, event-time
 // windows, a data-clocked atomic read, and values the market plugin's tick
-// computer derives (vwap, macd_line).
+// computer derives (macd_line raw, so a duplicated computer shows; sma_5 windowed).
 std::vector<std::string> gateRequests(const std::string& sym, bool book) {
   std::vector<std::string> r = {
       R"({"key":1,"streamKey":")" + sym + R"(","field":"lastPrice"})",
-      R"({"key":6,"streamKey":")" + sym + R"(","field":"vwap"})",
+      R"({"key":6,"streamKey":")" + sym + R"(","field":"macd_line"})",
       R"({"key":7,"streamKey":")" + sym +
-          R"(","field":"macd_line","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})",
+          R"(","field":"sma_5","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})",
       R"({"key":2,"streamKey":")" + sym +
           R"(","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})",
       R"({"key":3,"streamKey":")" + sym +
