@@ -134,6 +134,11 @@ TEST(SqlLint, RejectsSelectionOnAnythingButTheKey) {
   EXPECT_TRUE(rejectsAs("SELECT price" + kWhere + " SETTINGS max_memory_usage = 0",
                         "max_block_size"));
   EXPECT_TRUE(rejectsAs("SELECT price FROM krn.bars WHERE symbol = 'a'", "table 'bars'"));
+  // Only the pinned database: a `trades` elsewhere may be a view (review finding).
+  EXPECT_TRUE(rejectsAs("SELECT price FROM system.trades WHERE provider_seq < 10",
+                        "database 'system'"));
+  EXPECT_TRUE(SqlLint::check("SELECT price FROM other.trades WHERE symbol = 'a'", "other").empty());
+  EXPECT_FALSE(SqlLint::check("SELECT price FROM krn.trades WHERE symbol = 'a'", "other").empty());
   EXPECT_TRUE(rejectsAs("", "empty statement"));
   EXPECT_TRUE(rejectsAs("SELECT price FROM krn.trades WHERE symbol = 'unterminated",
                         "unterminated string"));
