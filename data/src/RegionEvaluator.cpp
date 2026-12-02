@@ -117,7 +117,13 @@ public:
     sel.symbols = {symbol};
     sel.kind    = kind;
     sel.range   = TimeRange{from, to};
-    ARROW_ASSIGN_OR_RAISE(const ReplayStats st, src_->replay(l1, sel));
+    arrow::Result<ReplayStats> r;
+    try {
+      r = src_->replay(l1, sel);
+    } catch (const std::exception& ex) {
+      return arrow::Status::Invalid("the replay threw: ", ex.what());
+    }
+    ARROW_ASSIGN_OR_RAISE(const ReplayStats st, std::move(r));
     rows_ += st.rows;
     // The records of the stream that reached the engine: one frame per
     // trades row, one per MBO venue message (the adapter, ENC-1768).
@@ -140,6 +146,8 @@ public:
   std::uint64_t rows() const noexcept { return rows_; }
 
 private:
+  explicit Engine(const RegionEvaluatorOptions& opts) : cfg_(opts.engine) {}
+
   util::Config                          cfg_;
   std::unique_ptr<ReplaySource>         src_;
   std::shared_ptr<engine::WarmupLedger> ledger_;
@@ -216,7 +224,7 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
   {
     // The plugins' computers and providers are what the walk judges, so they
     // must be registered first: a ReplaySource does exactly that.
-    Engine probe(opts);
+    ARROW_ASSIGN_OR_RAISE(auto probe, Engine::make(opts));
     fa = engine::analyzeFill(tree, opts.engine);
     try {
       res.keys = tree::resolveOutputKeys(tree);
@@ -333,7 +341,8 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
   }
   // Keep the bucket arithmetic away from the int64 ends.
   constexpr std::int64_t kEdge = std::int64_t{1} << 62;
-  if (evLo <= evHi && (evLo < -kEdge || evHi > kEdge || g > kEdge)) {
+  constexpr std::int64_t kMaxGrid = std::int64_t{1} << 60;
+  if (evLo <= evHi && (evLo < -kEdge || evHi > kEdge || g > kMaxGrid)) {
     return arrow::Status::Invalid("the event-time range [", evLo, ", ", evHi,
                                   "] is too close to the int64 bounds to bucket");
   }
@@ -376,7 +385,7 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
 
       for (;;) {
         eng.reset();   // one engine per process: release before building the next
-        eng = std::make_unique<Engine>(opts);
+        ARROW_ASSIGN_OR_RAISE(eng, Engine::make(opts));
         ++res.stats.engines;
         ARROW_RETURN_NOT_OK(eng->build(tree));
         ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, start, b0));
@@ -414,27 +423,14 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
       }
 
       if (warmFrom && *warmFrom < bEnd) {
-        ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, at, bEnd));
-        at = std::max(at, bEnd);
-        // A window hands a bucket on when a later value arrives: go on, a
-        // bucket width at a time inside the run, until an output keyed after
-        // the last bucket appears or the run ends.
-        const std::int64_t lastBucket = bEnd - g;
-        std::size_t scanned = 0;
-        bool later = false;
-        auto sawLater = [&]() {
-          const auto& cap = eng->captured();
-          for (; !later && scanned < cap.size(); ++scanned) {
-            auto key = readOutputKey(res.keys, cap[scanned]);
-            if (key.ok() && (*key)[static_cast<std::size_t>(etIdx)].i64 > lastBucket) later = true;
-          }
-          return later;
-        };
-        while (at < run.toNs && !sawLater()) {
-          const std::int64_t next = std::min(run.toNs, at + g);
-          ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, at, next));
-          at = next;
-        }
+        // A window hands a bucket on when a later value arrives, and a
+        // bucket's value can travel through every window of the tree before
+        // it reaches the output. So the replay goes on past the last bucket
+        // by the tree's summed window span (D-p's own depth), inside the run,
+        // in one read.
+        const std::int64_t tailEnd = std::min(run.toNs, satAdd(bEnd, span));
+        ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, at, std::max(bEnd, tailEnd)));
+        at = std::max({at, bEnd, tailEnd});
 
         // ---- the filter ----------------------------------------------------
         std::optional<std::int64_t> maxKey;
@@ -442,18 +438,22 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
           ARROW_ASSIGN_OR_RAISE(auto key, readOutputKey(res.keys, sv));
           const std::int64_t v = key[static_cast<std::size_t>(etIdx)].i64;
           maxKey = maxKey ? std::max(*maxKey, v) : v;
-          if (v < *warmFrom || v >= bEnd) continue;    // not computed warm here
-          if (!bucketOverlaps(v, g, lo, hi)) continue;  // outside the region
+          if (v < *warmFrom || v >= bEnd) continue;   // not computed warm here
+          if (!regionKeepsBucket(v, g, lo, hi)) continue;   // outside the region
           res.records.push_back(RegionRecord{std::move(key), sv});
         }
-        // A bucket is computed when every input it depends on was ingested
-        // (treaty RegionEnd.not_ingested), and the value that hands it on is
-        // one of them. So a bucket is computed only up to the stream's
-        // furthest output: a bucket after it that emitted nothing, at the end
-        // of the run, may simply not have been handed on, and is no data
-        // rather than empty.
-        const std::int64_t settledEnd =
-            maxKey ? std::min(bEnd, std::max(*warmFrom, *maxKey + g)) : *warmFrom;
+        // SETTLED: a bucket is computed when every input it depends on was
+        // ingested (treaty RegionEnd.not_ingested), and the value that hands
+        // it on is one of them. A bucket [b, b + g) is settled when the
+        // stream has emitted at or after it (its key, or a later one), or
+        // when input reached the engine through b + g + span (every window's
+        // hand-on has had its later value). Past both, at the end of a run,
+        // a bucket that emitted nothing may only not have been handed on: no
+        // data, not empty.
+        std::int64_t settledEnd = *warmFrom;
+        if (maxKey) settledEnd = std::max(settledEnd, *maxKey + g);
+        settledEnd = std::max(settledEnd, floorTo(satSub(at, span), g));
+        settledEnd = std::min(settledEnd, bEnd);
         if (settledEnd > *warmFrom) computed.push_back(Interval{*warmFrom, settledEnd});
       }
       res.stats.rows += eng->rows();
