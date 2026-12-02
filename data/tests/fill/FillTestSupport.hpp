@@ -3,7 +3,7 @@
 // Test support for the region evaluator (ENC-1774): an in-memory L1 with
 // RECORDED ingest windows (so the read rule, the planner's runs and the
 // evaluator's whole-window widening all see real `krn.ingest_windows`
-// shapes), synthetic trades, and three test-only node types registered the
+// shapes), synthetic trades, and four test-only node types registered the
 // way a plugin registers its own: a fill declaration, an output-key
 // declaration and a builder, and no change anywhere in the fill path (P0).
 //
@@ -12,6 +12,7 @@
 #include <arrow/status.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -140,22 +141,34 @@ inline std::vector<TickRecord> tradesEverySecond(SymbolTable& syms, SymbolTable&
 //                    REPORTS warm-up: satisfied once it has seen `warmValues`
 //                    values. A node whose warm-up cannot be planned (M4).
 //   FillTestSilent   the same, but declares reportsWarmup and never answers.
-//   FillTestPriced   the same as FillTestBucket, and also declares an ORDERED
-//                    FLOAT64 `price` key (an (H)-shaped second key) whose value
-//                    no output can carry at this engine pin (ENC-1876).
+//   FillTestPriced   {periodMs, tick}: the same as FillTestBucket, and also
+//                    declares an ORDERED FLOAT64 `price` key on grid `tick`
+//                    (an (H)-shaped second key) and stamps its value on the
+//                    ENC-1834 carrier: the input value floored to the tick.
+//   FillTestUnpriced declares the same `price` key and never stamps it.
 class FillTestBucketNode final : public INode {
 public:
-  FillTestBucketNode(std::int64_t periodMs, std::uint64_t warmValues, bool silent,
-                     std::shared_ptr<INode> down)
-      : periodMs_(periodMs), warm_(warmValues), silent_(silent), down_(std::move(down)) {}
+  enum class Price { None, Stamped, Declared };
+
+  FillTestBucketNode(std::int64_t periodMs, std::uint64_t warmValues, bool silent, Price price,
+                     double tick, std::shared_ptr<INode> down)
+      : periodMs_(periodMs), warm_(warmValues), silent_(silent), price_(price), tick_(tick),
+        down_(std::move(down)) {}
 
   void onValue(const StreamValue& sv) override {
     ++seen_;
     StreamValue o = sv;
+    o.keys.clear();   // a bucketing node starts a fresh key set (StreamValue.hpp)
     std::int64_t ms = sv.eventTimeNs / 1'000'000;
     std::int64_t q = ms / periodMs_;
     if (ms % periodMs_ != 0 && ms < 0) --q;
     o.bucketStartMs = q * periodMs_;
+    if (price_ == Price::Stamped) {
+      double v = 0.0;
+      if (const double* d = std::get_if<double>(&sv.value)) v = *d;
+      if (const int* i = std::get_if<int>(&sv.value)) v = *i;
+      o.keys.push_back(KeyValue{"price", OutputKeyScalar::ofFloat64(std::floor(v / tick_) * tick_)});
+    }
     if (down_) down_->onValue(o);
   }
   void shutdown() noexcept override {}
@@ -168,6 +181,8 @@ private:
   std::int64_t           periodMs_;
   std::uint64_t          warm_;
   bool                   silent_;
+  Price                  price_;
+  double                 tick_;
   std::uint64_t          seen_ = 0;
   std::shared_ptr<INode> down_;
 };
@@ -179,14 +194,21 @@ inline void registerFillTestNodeTypes() {
   auto warm = [](const rapidjson::Value& s) -> std::uint64_t {
     return s.HasMember("warmValues") ? s["warmValues"].GetUint64() : 0;
   };
-  for (const char* t : {"FillTestBucket", "FillTestSilent", "FillTestPriced"}) {
-    const bool silent = std::string(t) == "FillTestSilent";
-    const bool priced = std::string(t) == "FillTestPriced";
+  auto tick = [](const rapidjson::Value& s) -> double {
+    return s.HasMember("tick") ? s["tick"].GetDouble() : 0.25;
+  };
+  using Price = FillTestBucketNode::Price;
+  for (const char* t : {"FillTestBucket", "FillTestSilent", "FillTestPriced", "FillTestUnpriced"}) {
+    const bool  silent = std::string(t) == "FillTestSilent";
+    const Price price  = std::string(t) == "FillTestPriced"     ? Price::Stamped
+                         : std::string(t) == "FillTestUnpriced" ? Price::Declared
+                                                                : Price::None;
+    const bool priced = price != Price::None;
     engine::NodeTypeRegistry::registerNodeType(
         t, [=](const rapidjson::Value& spec, const std::string&, const tree::Deps&,
                std::shared_ptr<INode> down) -> std::shared_ptr<INode> {
-          return std::make_shared<FillTestBucketNode>(period(spec), warm(spec), silent,
-                                                      std::move(down));
+          return std::make_shared<FillTestBucketNode>(period(spec), warm(spec), silent, price,
+                                                      tick(spec), std::move(down));
         });
     engine::NodeTypeRegistry::declareFill(t, engine::FillDeclaration::replayableReportingWarmup());
     engine::NodeTypeRegistry::declareOutputKeys(t, [=](const rapidjson::Value& spec) {
@@ -196,7 +218,7 @@ inline void registerFillTestNodeTypes() {
         p.name  = "price";
         p.dtype = OutputKey::Dtype::Float64;
         p.kind  = OutputKey::Kind::Ordered;
-        p.grid  = OutputKeyScalar::ofFloat64(0.01);
+        p.grid  = OutputKeyScalar::ofFloat64(tick(spec));
         keys.push_back(p);
       }
       return keys;

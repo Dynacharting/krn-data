@@ -85,14 +85,18 @@ runs krn's `analyzeFill` (refusals → `unfillable`), plans with `planFromCovera
 segment into a fresh engine with a `WarmupLedger`, widens backward by whole surviving ingest
 windows until warm (count and ledger), answers per bucket when the run's start is reached, and
 captures at the Responder. Filter: a bucket is returned when its SPAN overlaps the requested
-`[lo, hi]` (so one record may be keyed just below `lo`; treaty wording is ENC-1877). Only the
-event-time key is read (`readOutputKey`); non-event-time keys are NotImplemented until ENC-1876.
+`[lo, hi]` (so one record may be keyed just below `lo`; treaty wording is ENC-1877). Every
+declared key's value is read by name from krn's ENC-1834 carrier `StreamValue::keys`
+(`readOutputKey`, the one place); a declared key with no valid value is a finding. Ranges on
+other ordered keys (an (H) `price`) filter the outputs only, by the same span rule for a gridded
+key (`regionKeepsKey`); only the event-time range reaches L1 (ENC-1876).
 It runs only after `enterFillProcess()` (`FillProcess.hpp`), which a process where a plugin
 already registered (a live host) cannot do. Its tests are the separate `krn_fill_tests`. Live
 check, against a server with ingested days: `build/data/krn_region --symbol NVDA --day YYYYMMDD
 --native 127.0.0.1:<port> [--lo NS --hi NS] [--tree JSON]` evaluates twice and compares. Exit 0
 identical, 1 a finding (differs, unfillable, nothing returned), 2 could not run.
 
+<<<<<<< HEAD
 krn_fill (ENC-1775): `build/data/krn_fill` is the region server, its own process (D-e). It
 calls `enterFillProcess()` first, then serves `FillServer` (`FillServer.hpp`, which states the
 wire): `region-request {reqId, symbol, tree, ranges}` in, then `region` (keys), `region-records`
@@ -103,6 +107,19 @@ else `KRN_FILL_PORT`, else `4001 + STACK_PORT_OFFSET`, on `--bind` (default 127.
 ClickHouse as `resolveNativeConfig`. It prints `krn_fill: listening on <addr>:<port>` when
 ready, and exits 0 on SIGINT/SIGTERM or 2 if it could not run. Tests are in `krn_fill_tests`
 (`FillServerTest.cpp`, over a real socket).
+=======
+Engine replay parity (ENC-1776, chart fill §2.5, D-o): `krn_replay_parity` (engine only, never
+the market plugin: D-e) runs six engine-builtin trees per symbol (raw, two tumbling windows,
+`BucketTime` over a pull read, event-time `Interval`, a two-input `Aggregate`) over the committed feed-simulator recording
+`data/tests/fixtures/feedsim/nexo-valt-60s.jsonl` twice, live (a pooled Dispatcher, a strand per
+request, JSON ticks through `onTick`) and replay (no pool, `TickRecord`s through `onRecord`), and
+compares each request's Responder capture byte for byte, watermarks included. It decodes the
+recording itself (priced messages → `price`/`size` ticks, event time = the feed's session date +
+`timestamp`), because `ReplaySource` feeds market rows only through the plugin (M13). ctest
+`krn_replay_parity` (exit 0 identical, 1 a finding, 2 could not run) and the WILL_FAIL
+`krn_replay_parity_wallclock`, which stamps live ticks with the wall clock and exits 1 only when
+that mutation applied to every tick and the outputs differ (0, i.e. red, otherwise). No server.
+>>>>>>> origin/main
 
 This repo's names are `KRN_DATA_BUILD_*` (options) and `KRN_DATA_KRN_*` (the pin). Never
 add a `KRN_BUILD_*` option here, and never reuse the engine data layer's

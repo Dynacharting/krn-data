@@ -202,6 +202,14 @@ add_executable(krn_shim_sql_lint "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_shim_sql
 target_link_libraries(krn_shim_sql_lint PRIVATE krn_data)
 krn_apply_warnings(krn_shim_sql_lint)
 
+# krn_replay_parity -- the engine replay parity gate (ENC-1776; chart-fill SPEC
+# §2.5, D-o). ENGINE ONLY: it links krn_data (TickRecord, RecordFieldSource,
+# the header-only ReplayCapture) and never krn-common's market plugin, because
+# plugin parity is the plugin owner's (D-e). Its ctest cases are with the tests.
+add_executable(krn_replay_parity "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_replay_parity_main.cpp")
+target_link_libraries(krn_replay_parity PRIVATE krn_data)
+krn_apply_warnings(krn_replay_parity)
+
 # ---------------------------------------------------------------------------
 # krn_data_replay -- ReplaySource (ENC-1773; chart-fill SPEC D-l, §2.4).
 # ---------------------------------------------------------------------------
@@ -365,6 +373,17 @@ if (KRN_DATA_BUILD_TESTS AND TARGET GTest::gtest_main)
   add_test(NAME krn_shim_sql_lint_violation_fails
     COMMAND krn_shim_sql_lint "${_kd_lint_fx}/forbidden.sql")
   set_tests_properties(krn_shim_sql_lint_violation_fails PROPERTIES WILL_FAIL TRUE)
+
+  # ENC-1776: the engine replay parity gate (chart-fill SPEC §2.5, D-o;
+  # docs/data-layer.md §14.2). Live against replay over the committed
+  # feed-simulator recording, byte-identical. The falsification runs the live
+  # side on the wall clock and is WILL_FAIL; it exits 1 only when its mutation
+  # applied to every tick and the outputs differ, and 0 (red) otherwise.
+  set(_kd_feedsim_rec "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/feedsim/nexo-valt-60s.jsonl")
+  add_test(NAME krn_replay_parity COMMAND krn_replay_parity "${_kd_feedsim_rec}")
+  add_test(NAME krn_replay_parity_wallclock
+    COMMAND krn_replay_parity "${_kd_feedsim_rec}" --falsify-wallclock)
+  set_tests_properties(krn_replay_parity_wallclock PROPERTIES WILL_FAIL TRUE)
 
   # ENC-1773: ReplaySource links the market plugin, which krn_data_tests must
   # never link (above), so its cases are a binary of their own. It reads the
