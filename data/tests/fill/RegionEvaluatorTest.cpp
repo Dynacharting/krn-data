@@ -178,6 +178,34 @@ TEST_F(RegionEvaluatorTest, AHoleInCoverageIsNotIngestedAndTheRestIsAnswered) {
   }
 }
 
+TEST_F(RegionEvaluatorTest, BucketsAFilterDropsAreAnsweredEmptyNotNoData) {
+  store({{0, 30}});
+  // Only minutes 10 and 11 pass (their max is 660 and 720); 12..14 are
+  // ingested and computed, and emit nothing.
+  auto r = eval(
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"},{"type":"Filter","when":{"op":"gt","args":[{"ref":"value"},600]}},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},721]}}]})",
+      {time(at(10), at(15) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{10, 11}));
+  EXPECT_TRUE(r->notIngested.empty()) << "minutes 12..14 were ingested: empty, not no data";
+  EXPECT_LT(l1().selects, 10u) << "the tail is one bounded read, not a bucket at a time";
+}
+
+TEST_F(RegionEvaluatorTest, BucketsAfterTheLastDataOfARunAreNoData) {
+  // The window is recorded through 30m, but the trades stop at 12m.
+  store({{0, 30}});
+  WindowedL1Store& s = store({});
+  s.windows = {Interval{at(0), at(30)}};
+  s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(12)));
+  auto r = eval(windowMax(), {time(at(9), at(15) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  // Minute 11 is never handed on (no later trade), and nothing after the
+  // last trade shows quiet from not handed on.
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{9, 10}));
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(11), at(15) - 1}));
+}
+
 TEST_F(RegionEvaluatorTest, ARegionWithNoIngestedDataIsAllNotIngested) {
   store({{0, 10}});
   auto r = eval(windowMax(), {time(at(40), at(50) - 1)});

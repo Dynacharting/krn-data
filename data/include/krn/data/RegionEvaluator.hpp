@@ -40,7 +40,8 @@
 //   5. The rest of the segment is replayed. A window hands a bucket on only
 //      when a later value arrives, and a value may pass through every window
 //      of the tree, so the replay continues past the segment's last bucket
-//      by the tree's summed span, inside the same run, in one read.
+//      by the tree's summed span and one bucket more, inside the same run, in
+//      one read.
 //   6. The FILTER (D-l, at the end): an output is returned iff its bucket's
 //      span overlaps [lo, hi] and the bucket was computed warm inside one
 //      segment. Every emission of such a bucket is returned, in order, with
@@ -55,10 +56,11 @@
 //      (treaty RegionEnd.not_ingested), and the later value that hands a
 //      window's bucket on is one of them. So a bucket [b, b + g) counts as
 //      computed (SETTLED) when the stream has emitted at or after its key, or
-//      when input reached the engine through b + g + span. Only at the end
-//      of a run of coverage can a bucket be neither: one that emitted nothing
-//      there is no data, not empty, since nothing shows whether it was quiet
-//      or never handed on.
+//      when a ROW at or after b + g + span reached the engine (a replayed
+//      range with no rows hands nothing on). Only after the last data of a
+//      run can a bucket be neither: one that emitted nothing there is no
+//      data, not empty, since nothing shows whether it was quiet or never
+//      handed on.
 //
 // A RECORD MAY BE KEYED JUST BELOW `lo`: the bucket straddling the lower edge
 // (ruling above; treaty's wording is ENC-1877).
