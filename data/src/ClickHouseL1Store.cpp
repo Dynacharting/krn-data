@@ -6,6 +6,7 @@
 
 #include "krn/data/ClickHouseHttp.hpp"  // ch::sqlQuote — one escaper, not two
 #include "krn/data/Schema.hpp"
+#include "krn/data/SqlLint.hpp"
 #include "krn/data/Verdict.hpp"
 
 #include <clickhouse/client.h>
@@ -416,6 +417,21 @@ arrow::Status completenessRefusal(std::string_view symbol, RecordKind kind,
       " (data-layer D11: an incomplete window fails, never a short answer)"));
 }
 
+namespace {
+
+// ENC-1772: every statement this store sends passes krn_shim_sql_lint first
+// (chart-fill §2.2 I1, data-layer D2). A violation is a defect in this code,
+// never a property of L1, so it is Invalid and nothing is sent.
+arrow::Status lintOrRefuse(const std::string& sql) {
+  const auto v = SqlLint::check(sql);
+  if (v.empty()) return arrow::Status::OK();
+  return arrow::Status::Invalid("krn_shim_sql_lint rejected a statement before it was sent "
+                                "(computation must not leave krn, data-layer D2): ",
+                                SqlLint::describe(v));
+}
+
+}  // namespace
+
 ClickHouseL1Store::ClickHouseL1Store(Config cfg) : cfg_(std::move(cfg)) {}
 ClickHouseL1Store::~ClickHouseL1Store() = default;
 
@@ -434,11 +450,13 @@ arrow::Result<Completeness> ClickHouseL1Store::isComplete(std::string_view symbo
     return arrow::Status::Invalid("record kind ", static_cast<int>(kind),
                                   " has no L1 table a read may select");
   }
+  const std::string sql = native::ingestWindowsSql(cfg_.database, symbol, *k);
+  ARROW_RETURN_NOT_OK(lintOrRefuse(sql));
   std::vector<IngestWindowRow> rows;
   arrow::Status st;
   try {
     auto client = connect(cfg_);
-    client->Select(native::ingestWindowsSql(cfg_.database, symbol, *k),
+    client->Select(sql,
                    [&](const clickhouse::Block& b) {
                      if (st.ok() && b.GetRowCount() != 0) {
                        st = native::appendIngestWindowRows(b, rows);
@@ -458,6 +476,7 @@ arrow::Result<std::unique_ptr<IBlockStream>> ClickHouseL1Store::select(
   ARROW_ASSIGN_OR_RAISE(auto schema, native::projectedSchema(sel.kind, sel.columns));
   ARROW_ASSIGN_OR_RAISE(auto sql,
                         native::selectSql(cfg_.database, sel, *schema, cfg_.selectBlockRows));
+  ARROW_RETURN_NOT_OK(lintOrRefuse(sql));
 
   // I3: every (symbol, kind) of the selection must be recorded complete over
   // the whole range before a row is read.
