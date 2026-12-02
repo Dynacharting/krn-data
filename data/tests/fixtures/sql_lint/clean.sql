@@ -1,0 +1,4 @@
+SELECT ts_event, ts_recv, provider_seq, session_id, symbol, instrument_id, venue, price, size, aggressor, book_neutral, trade_id, flags FROM krn.trades WHERE symbol IN ('NVDA') AND ts_event >= fromUnixTimestamp64Nano(toInt64(1000), 'UTC') AND ts_event < fromUnixTimestamp64Nano(toInt64(2000), 'UTC') ORDER BY symbol, ts_event, provider_seq SETTINGS max_block_size = 65536
+SELECT ts_event, price FROM krn.book_events WHERE symbol IN ('x\' OR 1=1 --', 'MSFT') AND ts_event >= fromUnixTimestamp64Nano(toInt64(-5), 'UTC') AND ts_event < fromUnixTimestamp64Nano(toInt64(2000), 'UTC') ORDER BY symbol, ts_event, provider_seq SETTINGS max_block_size = 10
+SELECT price FROM krn.trades WHERE symbol = 'NVDA' AND provider_seq >= 10 AND provider_seq < 20
+SELECT from_ts, to_ts, state, updated_at FROM krn.ingest_windows WHERE symbol = 'NVDA' AND kind = 'trades'

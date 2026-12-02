@@ -35,121 +35,20 @@
 namespace krn::data {
 
 // ---------------------------------------------------------------------------
-// Planner
+// Planner and Lint — BUILT ELSEWHERE (ENC-1772)
 // ---------------------------------------------------------------------------
-
-// One shard of work: a (symbol, day) tile. krn's semantics are already
-// per-symbol, so shards are independent COMPLETE krn runs and need no
-// cross-merge — which is what makes sharding semantically free and is the
-// scaling story that preserves one implementation (docs §7).
-struct Shard {
-  std::string  symbol;
-  std::int64_t dayStartNs = 0;
-  std::int64_t dayEndNs   = 0;      // half-open
-};
-
-// What the planner derived from a manifest. Every field is DERIVED, not
-// configured — see warmupNs in particular.
-struct QueryPlan {
-  std::vector<std::string> symbols;     // from the graph's Listener streamKeys
-  TimeRange                requested;   // the caller's window
-  TimeRange                effective;   // requested.fromNs - warmupNs
-
-  // WARM-UP DEPTH IS DERIVED FROM THE GRAPH, NOT CONFIGURED.
-  //
-  // A graph containing sma_200 over 1-minute buckets needs 200 extra minutes
-  // of input before the window start, or its first 200 output values are
-  // wrong. The planner walks the graph for the deepest history requirement
-  // across every operator and bucket period.
-  //
-  // This is the only place that number can be correct. A human setting it per
-  // request gets it wrong silently, and in the direction of too little —
-  // producing output that looks plausible and is warm-up garbage. It subsumes
-  // what a `lookbackNs` config knob would otherwise carry.
-  std::int64_t warmupNs = 0;
-
-  // Column projection: the fields the manifest actually reads, resolved
-  // through the connector's field map. A column store charges per column, so
-  // `SELECT *` throws the entire layout away.
-  std::vector<std::string> columns;
-
-  // Which tables the graph touches at all.
-  std::vector<RecordKind>  kinds;
-
-  // (symbol, day) tiles over `effective`.
-  std::vector<Shard>       shards;
-
-  // TRUE when the graph contains a cross-symbol operator — an Aggregate /
-  // JoinBy declared `by: "none"` (ENC-1292) — and therefore CANNOT be sharded
-  // per symbol. Detected from the graph, never trusted from the caller
-  // (docs §7, Q7). Sharding such a graph silently produces tuples that pair a
-  // symbol with itself.
-  bool crossSymbol = false;
-
-  // One lossless SELECT per (kind, shard). Each must pass the lint.
-  std::vector<Selection>   selections;
-};
-
-class Planner {
-public:
-  struct Options {
-    std::int64_t shardDays = 1;
-    // Refuse rather than silently widen when the graph's warm-up requirement
-    // reaches past the ingested range (docs §12.3): a short warm-up is a
-    // wrong answer with a plausible shape.
-    bool         requireCompleteWarmup = true;
-  };
-
-  explicit Planner(Options opts);
-
-  // `manifest` is the SAME JSON node graph TreeBuilder consumes. The planner
-  // reads it as a logical plan's data requirements; it never interprets an
-  // operator's arithmetic.
-  krn::Result<QueryPlan> plan(std::string_view manifestJson,
-                              std::span<const std::string> symbols,
-                              TimeRange window) const;
-
-private:
-  Options opts_;
-};
-
-// ---------------------------------------------------------------------------
-// Lint — the structural guarantee (docs §5.4)
-// ---------------------------------------------------------------------------
-
-// Parses a generated statement and rejects any construct that would move
-// computation out of krn. A violation is a BUILD-TIME FAILURE, not a runtime
-// warning.
 //
-// Checked over the whole request corpus (tests/treebuilder/corpus_requests.json,
-// 272 entries), this asserts that NO manifest in the corpus can cause the
-// planner to push computation down.
-//
-// ANTI-VACUITY IS PART OF THE CONTRACT. A lint that silently matched zero
-// statements reads exactly like a passing one, which is the failure mode this
-// repo has shipped before (ENC-1289's expected-failure machinery exists for
-// the same reason). So: assert a non-zero statement count, and ship a
-// deliberately-violating fixture registered WILL_FAIL.
-struct LintViolation {
-  std::string statement;
-  std::string construct;      // e.g. "aggregate function 'avg'"
-  std::string where;          // e.g. "projection list"
-};
-
-class SqlLint {
-public:
-  // Empty result == clean.
-  static std::vector<LintViolation> check(std::string_view sql);
-
-  // Convenience over a whole plan. Also asserts the plan produced at least
-  // one statement.
-  static std::vector<LintViolation> checkPlan(const QueryPlan& plan);
-};
-
-// Renders a Selection to SQL. Separate from the lint so the lint can be run
-// against the rendered text rather than against the renderer's intent — the
-// lint must see what the wire sees.
-std::string renderSelect(const Selection& sel, std::string_view database);
+// The planner is `krn/data/L1Planner.hpp` (region event_time range + summed
+// warm-up -> one-table selections, chart-fill D-l, D-p, D-i), the lint is
+// `krn/data/SqlLint.hpp` (`krn_shim_sql_lint`), and `renderSelect` is
+// `selectSql` in `krn/data/L1Select.hpp`. What this sketch had and they do not:
+// a JSON-walking planner (the tree walk is krn's `engine::analyzeFill`,
+// ENC-1764, wired by ENC-1774), column projection, (symbol, day) shards and the
+// cross-symbol flag (a multi-stream tree is unfillable, D-o), and
+// `requireCompleteWarmup` (never-ingested warm-up is no data, D-p, 18:59Z).
+// The sketch's `QueryPlan` is only forward-declared, because `Shim::run`
+// below still names it; the built plan is `L1Plan`.
+struct QueryPlan;
 
 // ---------------------------------------------------------------------------
 // Transport + decode
