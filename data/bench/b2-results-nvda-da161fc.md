@@ -140,7 +140,7 @@ out of reach by two to three orders of magnitude on trades while the graph keeps
   trades 10-29 default/hw (§3.3; step 3 p10–p90 74,788–80,485, 7.1%). Its noise
   inflates that one A/B delta, and the reversed-order rerun of the same cell (+3.9%)
   is the better figure. The reversed-order reruns themselves started at 15-minute
-  loads of 5.35–6.34 (1- and 5-minute inside the gate), higher than the 5.07 that sent
+  loads of 4.41–6.34 (1- and 5-minute inside the gate), up to above the 5.07 that sent
   10-27 default/hw to a rerun; that rerun rule was applied to the grid only.
 - **The same binary moves by up to 5.7% between runs of one cell.** The 10-27 default/1
   rerun is +5.7% over the grid row at step 3. That is the noise floor for any
@@ -259,58 +259,89 @@ they are diagnostics, never timing-table rows. Run alone, step 3 at 1000 is 86.8
 | wide | 1 | 99,574 (98,723–100,034) | 10.04 | 5.37× | 1.38 2.76 6.54 → 1.30 2.67 6.45 |
 
 **What the ablation shows.**
-- **Default graph.** The history is 41% of step 3's per-row time: 11.53 µs at 1000 values
-  against 6.82 µs at 1. Cutting it to 100 values already recovers most of that (7.30 µs).
-  At 1 value, step 3 runs at about 147k rows/s, about what the MSFT sample measured.
-  The sample's history never filled, which is why step 3 lost speed on real volume
-  (ENC-1641 §7, hypothesis 1, now measured).
-- **Wide graph.** The history is 81% of the time: 54 µs at 1000 values against 10 µs at 1.
-  The wide graph's `median` sorts a copy of the 1000 values on every delivery.
+- **Default graph.** Shrinking the field history from 1000 values to 1 saves 41% of step
+  3's per-row time: 11.53 µs at 1000, 6.82 µs at 1. Cutting it to 100 values already
+  recovers most of that (7.30 µs).
+  - At 1 value step 3 runs at about 147k rows/s, about what the MSFT sample measured.
+    That sample's history never filled, which is the main reason step 3 lost speed on
+    real volume. This measures ENC-1641 §7's hypothesis 1.
+- **Wide graph.** The saving is 81%: 54 µs at 1000 values, 10 µs at 1. The wide graph's
+  `median` sorts a copy of the history on every delivery.
+- **What the ablation cannot remove.** `taHistoryMax` is the Dispatcher's per-field
+  history only. The graph's own `Worker(sum)` keeps a separate 1000-value window
+  (`MAX_ACC`), and the reducer walk does not depend on history length. Both survive at
+  1 value (§5.2).
 - **Even at 1 value, B1 is still about 94× faster** on 10-29 (13.75M vs 147k).
 
 The default-graph row at 1000 was taken twice. The first run's 1-minute load went from
 0.80 to 8.51 during the row, and its p10–p90 was 46,419–55,835 (kept as
-`default-hist-1000-disturbed.txt`). The rerun is the row shown.
+`default-hist-1000-disturbed.txt`). The rerun is the row shown. The ablation output's
+"reference: step 1, first measured iteration" line is the harness's fixed label. Under
+`--only-step 3` the reference is step 3's own first iteration.
 
 ### 5.2 Stack samples (gdb)
 
-`prof.sh`: the same binary built with `-g -fno-omit-frame-pointer` (`build-prof`), step 3
-only, 10-29 trades, 1 pool thread on CPUs 2,3, under the lock. The ingress thread's stack
-was sampled 150 times per graph with `gdb -p … bt 40`, about one sample every 10 s.
-Each sample was classified by what the thread was doing (`profagg.py`; first match wins):
+**Method.** `prof.sh` samples step 3 alone on 10-29 trades:
+- one pool thread on CPUs 2,3, under the lock;
+- a binary built with `-g -fno-omit-frame-pointer` (`build-prof`), otherwise the same
+  Release build.
+
+The ingress thread's stack was sampled 150 times per graph with `gdb -p … bt 40`, about
+once every 10 s. `profagg.py` (v2) classifies each sample by its **deepest engine
+location**; the first rule that matches wins.
+- **v1 was wrong; the refuter pass caught it.** It matched type names anywhere on the
+  stack. `krn::INode` appears in the template arguments of the listener map, so the
+  per-record subscription check was counted as "delivery". v1 also missed the
+  `Worker`'s own window. The v1 table is not used.
 
 | where the ingress thread was | default graph | wide graph |
 |---|---:|---:|
-| Dispatcher builtins over the 1000-value field history (`computeAndStoreAtomics`) | 45 (30%): mean 24, stddev 21 | 122 (81%): **median 97**, mean 7, variance 5, sum 4, stddev 4, min 2, max 2, range 1 |
-| history copy, deque → vector (`Dispatcher.cpp:358`), and the history lookup/push | 17 (11%) | 2 (1%) |
-| DAG and delivery: Listener, nodes, Strand, `StreamValue`/`ArgValue` copies, the capture sink | 65 (43%) | 19 (13%) |
-| AtomicStore write: keys and variant assign | 15 (10%) | 5 (3%) |
-| the graph's `Worker(sum)` (volume) over its own 1000-value window (`MAX_ACC`) | 8 (5%) | 2 (1%) |
+| Dispatcher builtins over the 1000-value field history (`computeAndStoreAtomics`) | 45 (30%): mean 24, stddev 21 | 122 (81%): **median 97**, mean 7, variance 5, sum 4, stddev 4, max 2, min 2, range 1 |
+| field history lookup, push and deque → vector copy (`Dispatcher.cpp:350-358`) | 19 (13%) | 3 (2%) |
+| the graph's `Worker(sum)` (volume) over its own 1000-value window (`MAX_ACC`): front-erase of the 1000-element vector (`Worker.cpp:29`), then sum and push | 43 (29%): erase 24, sum/push 19 | 8 (5%): erase 4, sum/push 4 |
+| subscription check: each listened field of each record walks every registered reducer (`FunctionMap::forEach`, ~56) with a `symListeners.find` each (`Dispatcher.cpp:440-475`) | 22 (15%) | 1 (1%) |
+| DAG and delivery: `Listener`, `Strand`, `Aggregate`, the capture sink | 13 (9%) | 12 (8%) |
+| AtomicStore write | 3 (2%) | 1 (1%) |
+| other (allocator, locks) | 5 (3%) | 3 (2%) |
 
 **What the samples show.**
-- **The two instruments agree.** The parts that depend on `taHistoryMax` (builtins plus
-  history copy) are 41% of the default graph's samples, and the ablation says 41%. On
-  the wide graph they are 82%, and the ablation says 81%.
-- **The harness's capture sink is not where the time goes.** `CaptureSink` appears
-  anywhere on the stack in 3 of 150 default-graph samples and 1 of 150 wide-graph
-  samples, and never within the innermost four frames. That answers ENC-1641 §7's
-  hypothesis 2 (the step-3 slowdown is the harness's capture buffers): no.
-- **The cause.** ENC-1634 removed the per-call listener-map copy. What remains is
-  structural. For each record, each listened field (price and size):
-  - copies its whole history into a fresh vector;
-  - re-runs every subscribed builtin over all of it, so mean and stddev are O(1000) per
-    delivery rather than O(1) incremental.
-
-  The wide graph adds a sort of 1000 values per delivery for `median`.
+- **The two instruments are consistent, though they measure different things.**
+  - The samples count *all* the time in the field-history builtins and copy: 43% on the
+    default graph, 83% on wide.
+  - The ablation counts only the part that goes away between 1000 values and 1: 41% and
+    81%.
+  - They match if the fixed cost of those rows at 1 value is small. It should be: the
+    builtins then reduce over one value.
+  - The default graph's split also roughly accounts for the 6.82 µs left at 1 value:
+    `Worker` 29% of 11.53 µs ≈ 3.3 µs, the reducer walk 15% ≈ 1.7 µs, and delivery,
+    store and other 14% ≈ 1.6 µs, about 6.6 µs in all.
+- **The harness's capture sink is not where the time goes.** `CaptureSink` appears on
+  the stack in 3 of 150 default-graph samples and 1 of 150 wide-graph samples. It is
+  never within the innermost four frames. So ENC-1641 §7's hypothesis 2, that the
+  harness's capture buffers cause the step-3 slowdown, is ruled out.
+- **The cause.** ENC-1634 removed the per-call copy of the listener map. What remains is
+  recomputation over windows, and it is structural.
+  - For each record, each listened field (price and size) copies its whole history into
+    a new vector. Every subscribed builtin then reduces over all of it, so mean and
+    stddev cost O(1000) per delivery, not O(1) incremental.
+  - Before that, each field walks every registered reducer and looks each one up in the
+    symbol's listener map. Only then does it skip the reducers nothing subscribes to.
+  - The graph's `Worker(sum)` front-erases one element from a 1000-element vector of
+    variants (shifting the other 999), then sums all 1000, on every value.
+  - The wide graph adds a sort of 1000 values per delivery for `median`.
 
 **Limits.**
-- A gdb sampler is not `perf`: 150 samples per graph, attached about every 10 s. Each
-  attach stops the process, so the samples have low resolution and are not
+- **A gdb sampler is not `perf`.** There are 150 samples per graph, taken about every
+  10 s. Each attach stops the process, so the samples are low resolution and not
   cycle-weighted.
-- With n = 150, a 30% share has a 95% interval of about ±7 points.
-- `perf` would need `sudo dnf install perf`; nobody installed it for this ticket.
-- One sampler run hung inside gdb for 3 h 44 min and was killed; its 18 samples are kept
-  in `prof-default-hung/` and are not used. Each gdb sample now has a 20 s kill timeout.
+- **Sampling error.** With n = 150, a 30% share has a 95% interval of about ±7 points.
+- **The binaries differ.** The sampled binary has frame pointers and the ablation's
+  does not.
+- **`perf` was not available.** It would need `sudo dnf install perf`, which was not run
+  for this ticket.
+- **One sampler run hung** inside gdb for 3 h 44 min and was killed. Its 18 samples are
+  kept in `prof-default-hung/` and are not used. Each gdb sample now has a 20 s kill
+  timeout.
 
 ## 6. Krn output bytes for ENC-1751
 
