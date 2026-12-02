@@ -329,3 +329,30 @@ TEST(ReplaySourceCancel, ASetFlagStopsTheReplayBeforeAnyRow) {
   ASSERT_TRUE(again.ok()) << again.status().ToString();
   EXPECT_EQ(again->rows, 300u);
 }
+
+// ENC-1906: the stop flag ends the replay NORMALLY at a venue-message
+// boundary, and a clear flag stops nothing.
+TEST(ReplaySourceStop, ASetStopFlagEndsTheReplayOkAndMarksItStopped) {
+  ASSERT_TRUE(enterFillProcess().ok());
+  SymbolTable syms, venues;
+  WindowedL1Store l1(syms, venues);
+  l1.windows.push_back(Interval{at(0), at(5)});
+  l1.addTrades(tradesEverySecond(syms, venues, "FILL", at(0), at(5)));
+  ReplaySource::Options o;
+  o.engine.taHistoryMax = 1;
+  ReplaySource src(std::move(o));
+  std::atomic<bool> stop{true};
+  src.setStop(&stop);
+  Selection sel;
+  sel.symbols = {"FILL"};
+  sel.range   = TimeRange{at(0), at(5)};
+  auto r = src.replay(l1, sel);
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_TRUE(r->stopped);
+  EXPECT_EQ(r->rows, 0u);
+  stop = false;
+  auto again = src.replay(l1, sel);
+  ASSERT_TRUE(again.ok()) << again.status().ToString();
+  EXPECT_FALSE(again->stopped);
+  EXPECT_EQ(again->rows, 300u);
+}

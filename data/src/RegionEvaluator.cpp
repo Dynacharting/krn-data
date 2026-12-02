@@ -114,8 +114,10 @@ public:
     deps.warmup = s->ledger;
     Slot* raw = s.get();
     s->responder = std::make_shared<nodes::Responder>(
-        [raw](const server::RequestKey&, const StreamValue& sv) {
-          if (raw->live) raw->out.push_back(sv);
+        [raw, this](const server::RequestKey&, const StreamValue& sv) {
+          if (!raw->live) return;
+          raw->out.push_back(sv);
+          if (stopWhen_ && stopWhen_()) stop_.store(true, std::memory_order_relaxed);
         },
         server::RequestKey{std::string("region")});
     slots_.push_back(std::move(s));
@@ -148,6 +150,17 @@ public:
     // trades row, one per MBO venue message (the adapter, ENC-1768).
     frames_ = st.adapter.frames;
     return arrow::Status::OK();
+  }
+
+  // Replays [from, to) but ends it, normally, at the first venue message after
+  // `done()` turns true on a captured output (ReplaySource::setStop). `done`
+  // is asked after each capture, on this thread.
+  arrow::Status replayUntil(const IL1Store& l1, const std::string& symbol, RecordKind kind,
+                            std::int64_t from, std::int64_t to, std::function<bool()> done) {
+    stopWhen_ = std::move(done);
+    arrow::Status st = replay(l1, symbol, kind, from, to);
+    stopWhen_ = nullptr;
+    return st;
   }
 
   // Called between replays, on this thread: between values (Fillability.hpp).
@@ -197,6 +210,8 @@ private:
   std::vector<std::unique_ptr<Slot>> slots_;
   std::uint64_t                      rows_   = 0;
   std::uint64_t                      frames_ = 0;
+  std::atomic<bool>                  stop_{false};
+  std::function<bool()>              stopWhen_;
 };
 
 // The start of the whole ingested window before `start`, inside `run`: the
@@ -716,11 +731,13 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // tree), or the run's ingested data ends. The output, not a row's time,
     // is the evidence: a window stamps a closed bucket with its own last
     // value's time, so after a gap one row does not carry a hand-on through
-    // a chain of windows. Reads double from one bucket across empty ranges
-    // and drop back to one bucket once rows arrive. A bucket's answer then
-    // never depends on how far past it the request reaches, and the quiet
-    // buckets after it are settled (empty), not no data. Event time only,
-    // from L1's own rows and coverage: no wall clock.
+    // a chain of windows. It is one read to the run's end that STOPS at the
+    // first venue message after that output (ReplaySource::setStop), so it
+    // costs the gap's empty range plus a few messages, never the next
+    // session. A bucket's answer then never depends on how far past it the
+    // request reaches, and the quiet buckets after it are settled (empty),
+    // not no data. Event time only, from L1's own rows and coverage and the
+    // tree's own outputs: no wall clock.
     std::vector<std::size_t> seen(grp.members.size(), 0);
     auto handedOn = [&](std::size_t s) {
       const Tree& t = *grp.members[s];
@@ -732,22 +749,11 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       }
       return false;
     };
-    auto outputs = [&]() {
-      std::size_t n = 0;
-      for (std::size_t s : warm) n += eng->captured(s).size();
-      return n;
-    };
-    for (std::int64_t step = g; readTo < run.toNs;) {
-      if (std::all_of(warm.begin(), warm.end(), handedOn)) break;
-      const std::int64_t next = std::min(run.toNs, satAdd(readTo, step));
-      const std::size_t before = outputs();
-      st = eng->replay(l1, t0.symbol, t0.kind, readTo, next);
+    auto allHandedOn = [&]() { return std::all_of(warm.begin(), warm.end(), handedOn); };
+    if (readTo < run.toNs && !allHandedOn()) {
+      st = eng->replayUntil(l1, t0.symbol, t0.kind, readTo, run.toNs, allHandedOn);
       if (st.IsCancelled() && cancelled(cancel)) return st;
       if (!st.ok()) return failAll(members(warm), st);
-      readTo = next;
-      // Back to one bucket only once the tree answers: rows that make no
-      // output (book maintenance a tree does not read) keep doubling.
-      step = outputs() != before ? g : satAdd(step, step);
     }
     // A tree with a cold region bucket widens alone, from one whole ingested
     // window earlier, as it would evaluated on its own; when the run's start
