@@ -140,7 +140,9 @@ TEST(SqlLint, RejectsSelectionOnAnythingButTheKey) {
 }
 
 // The vocabulary is the server-derived list, not a recollection: every name in
-// data/schema/clickhouse_aggregates.txt, called, is rejected as an aggregate.
+// data/schema/clickhouse_aggregates.txt, called, is rejected and named as an
+// aggregate, or as a window function for the window-only names the server also
+// lists (dense_rank, first_value, exponentialTimeDecayed*).
 TEST(SqlLint, EveryAggregateInTheServerVocabularyIsNamed) {
   std::ifstream in(std::string(KRN_DATA_SCHEMA_DIR) + "/clickhouse_aggregates.txt");
   ASSERT_TRUE(in.good());
@@ -149,8 +151,10 @@ TEST(SqlLint, EveryAggregateInTheServerVocabularyIsNamed) {
   while (std::getline(in, name)) {
     if (name.empty() || name[0] == '#') continue;
     ++n;
-    EXPECT_TRUE(rejectsAs("SELECT " + name + "(price)" + kWhere, "aggregate function"))
-        << name;
+    const std::string sql = "SELECT " + name + "(price)" + kWhere;
+    EXPECT_TRUE(rejectsAs(sql, "aggregate function '" + name + "'") ||
+                rejectsAs(sql, "window function '" + name + "'"))
+        << name << ": " << SqlLint::describe(SqlLint::check(sql));
   }
   EXPECT_GT(n, 100u) << "the aggregate vocabulary read back nearly empty";
 }

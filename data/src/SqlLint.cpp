@@ -236,8 +236,10 @@ std::vector<Found> nameConstructs(const std::vector<Token>& t) {
         if (w == "settings") { clause = "SETTINGS clause"; continue; }
       }
       if (call) {
-        if (isAggregate(k.text)) add("aggregate function '" + k.text + "'", clause);
-        else if (isWindowFunction(k.text)) add("window function '" + k.text + "'", clause);
+        // Window-only first: the server's vocabulary also lists some of them
+        // (lagInFrame, exponentialTimeDecayed*) as aggregates.
+        if (isWindowFunction(k.text)) add("window function '" + k.text + "'", clause);
+        else if (isAggregate(k.text)) add("aggregate function '" + k.text + "'", clause);
         else if (isTimeBucketing(k.text)) add("time bucketing '" + k.text + "'", clause);
         else if (clause == "projection list") add("function '" + k.text + "' (an expression)", clause);
         else if (clause == "WHERE clause" && w != "fromunixtimestamp64nano" && w != "toint64")
@@ -260,8 +262,15 @@ std::vector<Found> nameConstructs(const std::vector<Token>& t) {
       continue;
     }
     if (clause == "projection list" && k.kind == Tk::Punct && depth == 0) {
-      if (k.text == "*") add("* (not a bare column list)", clause);
-      else if (k.text != ",") add("expression operator '" + k.text + "'", clause);
+      // A call's own parentheses are named with the call, not as operators.
+      const bool operand = i > 0 && ((t[i - 1].kind == Tk::Ident && lower(t[i - 1].text) != "select" &&
+                                      lower(t[i - 1].text) != "distinct") ||
+                                     t[i - 1].kind == Tk::Int ||
+                                     t[i - 1].kind == Tk::Number || punct(t[i - 1], ")"));
+      if (k.text == "*" && !operand) add("* (not a bare column list)", clause);
+      else if (k.text != "," && k.text != "(" && k.text != ")") {
+        add("expression operator '" + k.text + "'", clause);
+      }
     }
     if (clause == "projection list" && (k.kind == Tk::Int || k.kind == Tk::Number ||
                                         k.kind == Tk::String)) {
