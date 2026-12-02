@@ -3,7 +3,7 @@
 // Test support for the region evaluator (ENC-1774): an in-memory L1 with
 // RECORDED ingest windows (so the read rule, the planner's runs and the
 // evaluator's whole-window widening all see real `krn.ingest_windows`
-// shapes), synthetic trades, and three test-only node types registered the
+// shapes), synthetic trades, and four test-only node types registered the
 // way a plugin registers its own: a fill declaration, an output-key
 // declaration and a builder, and no change anywhere in the fill path (P0).
 //

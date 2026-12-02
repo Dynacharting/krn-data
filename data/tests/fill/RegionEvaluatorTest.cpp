@@ -1,6 +1,6 @@
 // The region evaluator (ENC-1774). Chart fill SPEC D-l, D-o, D-p, §2.4, M4.
 //
-// Acceptance, as on the ticket (the (H) two-key price case is ENC-1876):
+// Acceptance, as on the ticket (the (H) two-key price case is ENC-1876, below):
 //   * a tree filtered to an event-time sub-range returns exactly the buckets
 //     in range;
 //   * a bucket straddling the lower edge is kept (ruling on ENC-1774, 1);
@@ -27,6 +27,7 @@
 #include "krn/data/FillProcess.hpp"
 #include "krn/data/RegionEvaluator.hpp"
 #include "krn/data/ReplaySource.hpp"
+#include "krn/data/Verdict.hpp"
 
 using namespace krn;
 using namespace krn::data;
@@ -482,14 +483,66 @@ TEST(RegionEvaluatorKeys, TheFilterKeepsABucketWhoseSpanOverlapsTheRange) {
   EXPECT_TRUE(regionKeepsBucket(kI64Max - g, g, kI64Min, kI64Max));
 }
 
-TEST(RegionEvaluatorKeys, TheEventTimeKeyIsTheBucketStartInNanoseconds) {
-  const std::vector<OutputKey> keys{OutputKey::eventTimeBucket(60000)};
+TEST(RegionEvaluatorKeys, EveryKeyIsReadFromTheCarrierByNameInItsDtype) {
+  OutputKey p;
+  p.name  = "price";
+  p.dtype = OutputKey::Dtype::Float64;
+  p.kind  = OutputKey::Kind::Ordered;
+  const std::vector<OutputKey> keys{OutputKey::eventTimeBucket(60000), p};
   StreamValue sv;
-  sv.bucketStartMs = 1'793'059'260'000LL;
+  sv.bucketStartMs = 1'793'059'260'000LL;   // never read: the carrier is
+  // In the carrier's own order, which need not be the declared one.
+  sv.keys = {KeyValue{"price", OutputKeyScalar::ofFloat64(700.25)},
+             KeyValue{"time", OutputKeyScalar::ofInt64(1'793'059'200'000'000'000LL)}};
   auto k = readOutputKey(keys, sv);
   ASSERT_TRUE(k.ok()) << k.status().ToString();
-  EXPECT_EQ((*k)[0].i64, 1'793'059'260'000'000'000LL);
+  ASSERT_EQ(k->size(), 2u);
+  EXPECT_EQ((*k)[0], OutputKeyScalar::ofInt64(1'793'059'200'000'000'000LL));
+  EXPECT_EQ((*k)[1], OutputKeyScalar::ofFloat64(700.25));
 
-  sv.bucketStartMs = 0;
-  EXPECT_FALSE(readOutputKey(keys, sv).ok()) << "a keyed output with no stamp is a finding";
+  StreamValue missing = sv;
+  missing.keys.pop_back();
+  auto m = readOutputKey(keys, missing);
+  ASSERT_FALSE(m.ok());
+  EXPECT_TRUE(isFinding(m.status())) << m.status().ToString();
+  EXPECT_NE(m.status().ToString().find("'time'"), std::string::npos) << m.status().ToString();
+
+  StreamValue wrongArm = sv;
+  wrongArm.keys[0].value = OutputKeyScalar::ofInt64(700);
+  EXPECT_TRUE(isFinding(readOutputKey(keys, wrongArm).status())) << "INT64 on a FLOAT64 key";
+
+  StreamValue nan = sv;
+  nan.keys[0].value = OutputKeyScalar::ofFloat64(std::numeric_limits<double>::quiet_NaN());
+  EXPECT_TRUE(isFinding(readOutputKey(keys, nan).status())) << "a non-finite FLOAT64";
+}
+
+TEST(RegionEvaluatorKeys, TheFilterForAnyOrderedKeyIsInItsOwnDtype) {
+  OutputKey f;
+  f.name  = "price";
+  f.dtype = OutputKey::Dtype::Float64;
+  f.kind  = OutputKey::Kind::Ordered;
+  const auto F = OutputKeyScalar::ofFloat64;
+  // Ungridded: a point in [lo, hi].
+  EXPECT_FALSE(regionKeepsKey(f, F(9.99), F(10), F(20)));
+  EXPECT_TRUE(regionKeepsKey(f, F(10), F(10), F(20)));
+  EXPECT_TRUE(regionKeepsKey(f, F(20), F(10), F(20)));
+  EXPECT_FALSE(regionKeepsKey(f, F(20.01), F(10), F(20)));
+  // Gridded 0.25: the bucket [v, v + 0.25) overlaps [lo, hi].
+  f.grid = F(0.25);
+  EXPECT_FALSE(regionKeepsKey(f, F(9.75), F(10), F(20))) << "ends exactly at lo";
+  EXPECT_TRUE(regionKeepsKey(f, F(9.75), F(9.9), F(20))) << "straddles lo";
+  EXPECT_TRUE(regionKeepsKey(f, F(20), F(10), F(20))) << "starts at hi";
+  EXPECT_FALSE(regionKeepsKey(f, F(20.25), F(10), F(20)));
+
+  OutputKey i;
+  i.name  = "level";
+  i.dtype = OutputKey::Dtype::Int64;
+  i.kind  = OutputKey::Kind::Ordered;
+  const auto I = OutputKeyScalar::ofInt64;
+  EXPECT_FALSE(regionKeepsKey(i, I(9), I(10), I(20)));
+  EXPECT_TRUE(regionKeepsKey(i, I(10), I(10), I(20)));
+  EXPECT_FALSE(regionKeepsKey(i, I(21), I(10), I(20)));
+  i.grid = I(5);
+  EXPECT_TRUE(regionKeepsKey(i, I(6), I(10), I(20))) << "[6, 11) straddles lo";
+  EXPECT_FALSE(regionKeepsKey(i, I(5), I(10), I(20))) << "[5, 10) ends at lo";
 }

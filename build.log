@@ -1,0 +1,135 @@
+[  0%] Building C object _deps/lz4-build/CMakeFiles/lz4_static.dir/__/__/lib/lz4.c.o
+[  0%] Building CXX object _deps/googletest-build/googletest/CMakeFiles/gtest.dir/src/gtest-all.cc.o
+[  0%] Creating directories for 'xsimd_ep'
+[  1%] Building CXX object _deps/clickhouse_cpp-build/contrib/cityhash/cityhash/CMakeFiles/cityhash.dir/city.cc.o
+[  1%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_base.cc.o
+[  2%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/AtomicStore.cpp.o
+[  2%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/common/debug.c.o
+[  2%] Building CXX object _deps/clickhouse_cpp-build/contrib/absl/absl/CMakeFiles/absl_int128.dir/numeric/int128.cc.o
+[  3%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/common/entropy_common.c.o
+[  3%] Performing download step (download, verify and extract) for 'xsimd_ep'
+[  3%] Linking CXX static library libcityhash.a
+[  3%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/common/error_private.c.o
+[  3%] Built target cityhash
+[  3%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/common/fse_decompress.c.o
+[  3%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/BuiltinFunctions.cpp.o
+[  3%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/common/pool.c.o
+[  4%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/common/threading.c.o
+[  4%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/common/xxhash.c.o
+[  4%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/common/zstd_common.c.o
+[  4%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/fse_compress.c.o
+-- xsimd_ep download command succeeded.  See also /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/src/xsimd_ep-stamp/xsimd_ep-download-*.log
+[  4%] No update step for 'xsimd_ep'
+[  4%] Linking CXX static library libabsl_int128.a
+[  5%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/hist.c.o
+[  5%] No patch step for 'xsimd_ep'
+[  5%] Built target absl_int128
+[  5%] Performing configure step for 'xsimd_ep'
+[  5%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/Dispatcher.cpp.o
+[  5%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/huf_compress.c.o
+[  5%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/zstd_compress.c.o
+[  5%] Building C object _deps/lz4-build/CMakeFiles/lz4_static.dir/__/__/lib/lz4file.c.o
+[  6%] Building C object _deps/lz4-build/CMakeFiles/lz4_static.dir/__/__/lib/lz4frame.c.o
+[  6%] Building C object _deps/lz4-build/CMakeFiles/lz4_static.dir/__/__/lib/lz4hc.c.o
+[  6%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/zstd_compress_literals.c.o
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/krn-src/src/core/Dispatcher.cpp: In member function ‘void krn::Dispatcher::ingest(const std::string&, const std::string&, const krn::engine::FieldSource&, int64_t)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/krn-src/src/core/Dispatcher.cpp:400:56: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  400 |     const StreamValue out{ symbol, raw, 0, eventTimeNs };
+      |                                                        ^
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/krn-src/src/core/Dispatcher.cpp: In member function ‘void krn::Dispatcher::notifyListeners(const std::string&, const std::string&, double, int64_t)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/krn-src/src/core/Dispatcher.cpp:468:50: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  468 |   StreamValue out{ symbol, value, 0, eventTimeNs };
+      |                                                  ^
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/krn-src/src/core/Dispatcher.cpp: In lambda function:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/krn-src/src/core/Dispatcher.cpp:551:63: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  551 |     const StreamValue derived{ symbol, result, 0, eventTimeNs };
+      |                                                               ^
+-- xsimd_ep configure command succeeded.  See also /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/src/xsimd_ep-stamp/xsimd_ep-configure-*.log
+[  7%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/zstd_compress_sequences.c.o
+[  7%] Performing build step for 'xsimd_ep'
+[  8%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/buffered.cc.o
+-- xsimd_ep build command succeeded.  See also /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/src/xsimd_ep-stamp/xsimd_ep-build-*.log
+[  9%] Performing install step for 'xsimd_ep'
+[  9%] Building C object _deps/lz4-build/CMakeFiles/lz4_static.dir/__/__/lib/xxhash.c.o
+[  9%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/zstd_compress_superblock.c.o
+[  9%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/zstd_double_fast.c.o
+[  9%] Linking C static library liblz4.a
+-- xsimd_ep install command succeeded.  See also /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/src/xsimd_ep-stamp/xsimd_ep-install-*.log
+[ 10%] Completed 'xsimd_ep'
+[ 10%] Built target lz4_static
+[ 10%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/caching.cc.o
+[ 10%] Built target xsimd_ep
+[ 10%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/compressed.cc.o
+[ 10%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/zstd_fast.c.o
+[ 11%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/zstd_lazy.c.o
+[ 11%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/zstd_ldm.c.o
+[ 11%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/zstdmt_compress.c.o
+[ 11%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_binary.cc.o
+[ 12%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_decimal.cc.o
+[ 12%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/compress/zstd_opt.c.o
+[ 12%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/file.cc.o
+[ 12%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/DispatcherRecord.cpp.o
+[ 13%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/Expr.cpp.o
+[ 14%] Building ASM object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/decompress/huf_decompress_amd64.S.o
+[ 14%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/decompress/huf_decompress.c.o
+[ 14%] Linking CXX static library ../../../lib/libgtest.a
+[ 14%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_memory_pool.dir/memory_pool.cc.o
+[ 14%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/decompress/zstd_ddict.c.o
+[ 14%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/base64.cpp.o
+[ 14%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_dict.cc.o
+[ 14%] Built target gtest
+[ 14%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/decompress/zstd_decompress_block.c.o
+[ 14%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_nested.cc.o
+[ 15%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/datetime.cpp.o
+[ 16%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/decompress/zstd_decompress.c.o
+[ 16%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/dictBuilder/cover.c.o
+[ 16%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/FunctionMap.cpp.o
+[ 16%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/JsonValidator.cpp.o
+[ 16%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/dictBuilder/divsufsort.c.o
+[ 16%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/dictBuilder/fastcover.c.o
+[ 17%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/dictBuilder/zdict.c.o
+[ 18%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/hdfs.cc.o
+[ 18%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/legacy/zstd_v01.c.o
+[ 18%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/align_util.cc.o
+[ 18%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/legacy/zstd_v02.c.o
+[ 18%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/legacy/zstd_v03.c.o
+[ 18%] Built target arrow_memory_pool
+[ 18%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/async_util.cc.o
+[ 19%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/legacy/zstd_v04.c.o
+[ 19%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/KeyFlow.cpp.o
+[ 19%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/legacy/zstd_v05.c.o
+[ 19%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/legacy/zstd_v06.c.o
+[ 19%] Building C object _deps/clickhouse_cpp-build/contrib/zstd/zstd/CMakeFiles/zstdstatic.dir/legacy/zstd_v07.c.o
+[ 19%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/hdfs_internal.cc.o
+[ 19%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/bignum-dtoa.cc.o
+[ 20%] Linking C static library libzstdstatic.a
+[ 20%] Built target zstdstatic
+[ 20%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/bignum.cc.o
+[ 21%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/OutputKey.cpp.o
+[ 21%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/atfork_internal.cc.o
+[ 21%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_primitive.cc.o
+[ 21%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/cached-powers.cc.o
+[ 21%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/double-to-string.cc.o
+[ 22%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/fast-dtoa.cc.o
+[ 23%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/array_run_end.cc.o
+[ 23%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/builder_adaptive.cc.o
+[ 23%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/interfaces.cc.o
+[ 23%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/fixed-dtoa.cc.o
+[ 24%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/basic_decimal.cc.o
+[ 24%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/string-to-double.cc.o
+[ 24%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/double-conversion/strtod.cc.o
+[ 24%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/core/RequestRegistry.cpp.o
+[ 25%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/musl/strptime.c.o
+[ 25%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriCommon.c.o
+[ 25%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/api_aggregate.cc.o
+[ 25%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriCompare.c.o
+[ 25%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriEscape.c.o
+[ 26%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriFile.c.o
+[ 26%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriIp4.c.o
+[ 26%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriIp4Base.c.o
+[ 26%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriMemory.c.o
+[ 27%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriNormalize.c.o
+[ 27%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/bit_block_counter.cc.o
+[ 27%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/memory.cc.o
+[ 28%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_io.dir/io/slow.cc.o
+[ 28%] Building C object _deps/arrow-build/src/arrow/CMakeFiles/arrow_vendored.dir/vendored/uriparser/UriNormalizeBase.c.o
