@@ -45,6 +45,20 @@ table × cache (cold/warm) × block size × transport (native/HTTP ArrowStream).
 database name is `krn::data::kL1Database` (`Schema.hpp`), pinned to `clickhouse.sql` by a
 test. Exit 0 ran, 1 a finding, 2 could not run.
 
+SQL baseline for B2 (ENC-1751, bench only, never a code path: data-layer D1): the same
+configure and ClickHouse as B1, then `STACK_PORT_OFFSET=<n> data/bench/run_sql_baseline.sh
+build` times B2's two graphs as window-function SQL (`data/bench/sql_baseline/*.sql`)
+with B1's pinning and cap checks, and `--dump-dir` output feeds `compare_sql_krn.py`
+against `krn_b2_bench --dump-dir` (ENC-1750). Results: `data/bench/sql-baseline-nvda.md`. Nothing
+under `data/src` or `data/include` may name these files.
+
+L1 read path (ENC-1771): `ClickHouseL1Store` (`IHistoryBackend.hpp`) reads over the native
+protocol with clickhouse-cpp, which is now fetched in every configure and linked PRIVATE into
+`krn_data`; only `ClickHouseNative.hpp` names its headers. Live check, against a server with
+an ingested day: `STACK_PORT_OFFSET=<n> build/data/krn_l1_read --symbol NVDA --kind trades
+--day YYYYMMDD --expect-rows <the count krn_ingest verify prints>`. Exit 0 read, 1 a finding
+(not complete, count mismatch), 2 could not run.
+
 This repo's names are `KRN_DATA_BUILD_*` (options) and `KRN_DATA_KRN_*` (the pin). Never
 add a `KRN_BUILD_*` option here, and never reuse the engine data layer's
 `KRN_DATA_ARROW_*`, `KRN_DATA_DBN_*` or `KRN_DATA_TEST_*` names for anything else.

@@ -107,12 +107,12 @@ control when built: its closure must trip a forbidden pattern (it links `krn::ar
 | `include/krn/data/DbnEncoder.hpp` + `src/DbnEncoder.cpp` | **real** — a DBN *encoder*, promoted out of the test TU (ENC-1483). It is a non-circularity instrument first and a component second: the layout claims in `DatabentoAdapter.hpp` are believed only because this code reproduces five real vendor files byte for byte |
 | `include/krn/data/DatabentoCsv.hpp` + `src/DatabentoCsv.cpp` | **real** — vendor CSV → the vendor's own PODs → real DBN, plus `metadata.json` and D6 retention (ENC-1483). It stops at `dbn::MboMsg`/`dbn::TradeMsg`: one mapping to canonical form exists and it is the adapter's (D1) |
 | `include/krn/data/IngestWindows.hpp` + `src/IngestWindows.cpp` | **real** — the `krn.ingest_windows` read rule, as code (ENC-1483) |
-| `include/krn/data/ClickHouseHttp.hpp` + `src/ClickHouseHttp.cpp` | **real** — a minimal Boost.Beast HTTP client, for the ingest job only. Not the native-protocol client: that is one arm of ENC-1485's B1 measurement and shipping it here would pre-answer it |
+| `include/krn/data/ClickHouseHttp.hpp` + `src/ClickHouseHttp.cpp` | **real** — a minimal Boost.Beast HTTP client, for the ingest job only (L1's one writer). Reads go over the native protocol (next row) |
+| `include/krn/data/IHistoryBackend.hpp` + `include/krn/data/ClickHouseNative.hpp` + `src/ClickHouseL1Store.cpp` + `tools/krn_l1_read_main.cpp` | **real** — `IL1Store` and `ClickHouseL1Store` over the native protocol (clickhouse-cpp v2.6.2, B1's verdict, ENC-1662), with `isComplete(symbol, kind, range)` delegating to the read rule; `select` refuses an incomplete range before reading a row (ENC-1771). `krn_l1_read` is its live check. The sketch's snapshot, insert, fixture and factory parts were not built — see the header |
 | `include/krn/data/IngestJob.hpp` + `src/IngestJob.cpp` + `tools/krn_ingest_main.cpp` | **real** — the ingest job and the `krn_ingest` binary (ENC-1483) |
 | `tests/fixtures/dbn/` | **real Databento DBN bytes**, Apache-2.0 — see `PROVENANCE.md` there |
 | `include/krn/data/IProviderAdapter.hpp` | sketch — the `IProviderAdapter` / `INormalizer` interfaces. `DatabentoAdapter` deliberately does **not** implement it yet: that interface carries `subscribeFrame` / `snapshotRequestFrame` / `fetchHistory`, which are live-gateway and HTTP concerns outside ENC-1482's scope |
 | `include/krn/data/Shim.hpp` | sketch — ENC-1485 and the post-measurement plan |
-| `include/krn/data/IHistoryBackend.hpp` | sketch — `IL1Store`, ClickHouse + fixture impls |
 | `include/krn/data/ISource.hpp` | sketch — `ISource`, `LiveSource`, `ReplaySource`, `SplicedSource` |
 | `include/krn/data/ISinkNode.hpp` | sketch — research output, parity recording |
 | `schema/clickhouse.sql` | the L1 DDL — ENC-1480 |

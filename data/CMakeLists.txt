@@ -32,6 +32,59 @@
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(KrnDataArrow)
 
+# ---------------------------------------------------------------------------
+# clickhouse-cpp -- the native-protocol client of L1's read path (ENC-1771).
+# ---------------------------------------------------------------------------
+# THE DEPENDENCY DECISION. Nothing already vendored or fetched speaks the
+# native protocol: Arrow has no ClickHouse reader, Boost has no ClickHouse
+# client, and a hand-rolled native client would be a second, untested
+# implementation of a binary protocol. clickhouse-cpp is ClickHouse's own C++
+# client, Apache-2.0, pinned here by commit (v2.6.2) like googletest. B1
+# (ENC-1485, ENC-1662) measured it 1.8-2.5x faster than HTTP ArrowStream on the
+# NVDA month, so ClickHouseL1Store reads over it (chart-fill SPEC §3 krn-data
+# row). Until ENC-1771 it was fetched only for the benchmarks.
+#
+# It is linked PRIVATE into krn_data, and its headers are named by one header,
+# krn/data/ClickHouseNative.hpp, which no public header includes: krn_data's
+# consumers do not get its include path, and krn_engine acquires nothing (SPEC
+# D14; check_engine_isolation.py refuses `clickhouse/` includes in engine
+# code). WITH_OPENSSL stays OFF (loopback, no TLS).
+#
+# LZ4 IS ARROW'S, NOT A SECOND COPY. With the IPC codecs on (the default),
+# Arrow's own FetchContent of lz4 already defines a target named `lz4`, and
+# clickhouse-cpp's bundled contrib/lz4 dies on CMP0002 trying to define the
+# same name. So clickhouse-cpp is pointed at the lz4 this build already has:
+# WITH_SYSTEM_LZ4=ON, with `lz4::lz4` pre-defined as an alias of Arrow's
+# `lz4_static` (its Findlz4.cmake keeps an existing `lz4::lz4`). One lz4 in the
+# binary, not two archives racing for the same symbols. absl int128, cityhash
+# and zstd come from clickhouse-cpp's contrib as shipped.
+include(FetchContent)
+set(BUILD_BENCHMARK OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS     OFF CACHE BOOL "" FORCE)
+set(WITH_OPENSSL    OFF CACHE BOOL "" FORCE)
+set(DEBUG_DEPENDENCIES OFF CACHE BOOL "" FORCE)
+if (TARGET lz4_static)
+  FetchContent_GetProperties(lz4 SOURCE_DIR _kd_lz4_src)
+  if (NOT EXISTS "${_kd_lz4_src}/lib/lz4.h")
+    message(FATAL_ERROR "krn-data: Arrow's lz4 has no lib/lz4.h under '${_kd_lz4_src}'")
+  endif()
+  add_library(lz4::lz4 ALIAS lz4_static)
+  set(WITH_SYSTEM_LZ4 ON CACHE BOOL "" FORCE)
+  set(lz4_INCLUDE_DIR "${_kd_lz4_src}/lib" CACHE PATH "" FORCE)
+  set(lz4_LIBRARY lz4_static CACHE STRING "" FORCE)
+  message(STATUS "krn-data: clickhouse-cpp uses Arrow's lz4 (${_kd_lz4_src})")
+else()
+  set(WITH_SYSTEM_LZ4 OFF CACHE BOOL "" FORCE)
+endif()
+FetchContent_Declare(clickhouse_cpp
+  GIT_REPOSITORY https://github.com/ClickHouse/clickhouse-cpp.git
+  GIT_TAG        001025cd72d904104c15657e85e0fb6b0ec58e14  # v2.6.2
+)
+FetchContent_MakeAvailable(clickhouse_cpp)
+# clickhouse-cpp's headers through SYSTEM, so its warnings are not ours.
+get_target_property(_kd_chcpp_inc clickhouse-cpp-lib INTERFACE_INCLUDE_DIRECTORIES)
+message(STATUS "krn-data: clickhouse-cpp v2.6.2 @ 001025cd (L1 read path)")
+
 add_library(krn_data STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src/Schema.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/Schema.hpp"
@@ -67,6 +120,10 @@ add_library(krn_data STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/VenueCalendar.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/IngestJob.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/IngestJob.hpp"
+  # ENC-1771: IL1Store over the native protocol, with isComplete(kind).
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/ClickHouseL1Store.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/IHistoryBackend.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/ClickHouseNative.hpp"
 )
 
 # PUBLIC: a consumer of krn_data sees the L1 schema headers.
@@ -76,6 +133,9 @@ target_include_directories(krn_data PUBLIC
 # krn_engine, and not `krn`: this library needs the engine's FieldSource and
 # SymbolTable, and must not acquire the market connector by accident.
 target_link_libraries(krn_data PUBLIC krn_engine krn::arrow)
+# ENC-1771: PRIVATE, see the clickhouse-cpp block above.
+target_include_directories(krn_data SYSTEM PRIVATE ${_kd_chcpp_inc})
+target_link_libraries(krn_data PRIVATE clickhouse-cpp-lib)
 
 krn_apply_warnings(krn_data)
 
@@ -97,6 +157,14 @@ message(STATUS "krn_data: enabled (Arrow: ${KRN_DATA_ARROW_PROVENANCE})")
 add_executable(krn_ingest "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_ingest_main.cpp")
 target_link_libraries(krn_ingest PRIVATE krn_data)
 krn_apply_warnings(krn_ingest)
+
+# krn_l1_read -- reads one (symbol, kind, range) through ClickHouseL1Store
+# (ENC-1771). An executable for krn_ingest's reason: it needs a live server, and
+# its exit code is the verdict (0 read, 1 a finding -- L1 not complete, or a row
+# count other than --expect-rows -- 2 could not run).
+add_executable(krn_l1_read "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_l1_read_main.cpp")
+target_link_libraries(krn_l1_read PRIVATE krn_data)
+krn_apply_warnings(krn_l1_read)
 
 # ---------------------------------------------------------------------------
 # krn_b2_bench -- B2, rows/sec through the DAG per step (ENC-1487).
@@ -120,60 +188,28 @@ endif()
 # (clickhouse-cpp) vs HTTP `FORMAT ArrowStream` (Boost.Beast, already in the
 # build through krn_engine, decoded by the fetched Arrow's IPC module). Not a
 # ctest case, for krn_ingest's reason: it needs a live server. Driven by
-# data/bench/b1.sh, which pins cores and reads the D13 caps back.
-#
-# THE DEPENDENCY DECISION. Nothing already vendored or fetched speaks the
-# native protocol: Arrow has no ClickHouse reader, Boost has no ClickHouse
-# client, and a hand-rolled native client would be a second, untested
-# implementation of a binary protocol whose speed is the thing being measured.
-# clickhouse-cpp is ClickHouse's own C++ client, Apache-2.0, pinned here by
-# commit (v2.6.2) like googletest. It is fetched ONLY under this option and is
-# linked ONLY into this executable -- never into krn_data, so neither
-# krn_data's consumers nor the engine acquire it (SPEC D14; the engine's
-# check_engine_isolation.py refuses `clickhouse/` includes in engine code).
-# WITH_OPENSSL stays OFF (loopback, no TLS).
-#
-# LZ4 IS ARROW'S, NOT A SECOND COPY. With the IPC codecs on (the default),
-# Arrow's own FetchContent of lz4 already defines a target named `lz4`, and
-# clickhouse-cpp's bundled contrib/lz4 dies on CMP0002 trying to define the
-# same name. So clickhouse-cpp is pointed at the lz4 this build already has:
-# WITH_SYSTEM_LZ4=ON, with `lz4::lz4` pre-defined as an alias of Arrow's
-# `lz4_static` (its Findlz4.cmake keeps an existing `lz4::lz4`). One lz4 in the
-# binary, not two archives racing for the same symbols. absl int128, cityhash
-# and zstd come from clickhouse-cpp's contrib as shipped.
+# data/bench/b1.sh, which pins cores and reads the D13 caps back. clickhouse-cpp
+# is fetched above for krn_data's read path (ENC-1771); B1 links the same one.
 if (KRN_DATA_BUILD_BENCHMARKS)
-  include(FetchContent)
-  set(BUILD_BENCHMARK OFF CACHE BOOL "" FORCE)
-  set(BUILD_TESTS     OFF CACHE BOOL "" FORCE)
-  set(WITH_OPENSSL    OFF CACHE BOOL "" FORCE)
-  set(DEBUG_DEPENDENCIES OFF CACHE BOOL "" FORCE)
-  if (TARGET lz4_static)
-    FetchContent_GetProperties(lz4 SOURCE_DIR _kd_lz4_src)
-    if (NOT EXISTS "${_kd_lz4_src}/lib/lz4.h")
-      message(FATAL_ERROR "krn-data: Arrow's lz4 has no lib/lz4.h under '${_kd_lz4_src}'")
-    endif()
-    add_library(lz4::lz4 ALIAS lz4_static)
-    set(WITH_SYSTEM_LZ4 ON CACHE BOOL "" FORCE)
-    set(lz4_INCLUDE_DIR "${_kd_lz4_src}/lib" CACHE PATH "" FORCE)
-    set(lz4_LIBRARY lz4_static CACHE STRING "" FORCE)
-    message(STATUS "krn-data: clickhouse-cpp uses Arrow's lz4 (${_kd_lz4_src})")
-  else()
-    set(WITH_SYSTEM_LZ4 OFF CACHE BOOL "" FORCE)
-  endif()
-  FetchContent_Declare(clickhouse_cpp
-    GIT_REPOSITORY https://github.com/ClickHouse/clickhouse-cpp.git
-    GIT_TAG        001025cd72d904104c15657e85e0fb6b0ec58e14  # v2.6.2
-  )
-  FetchContent_MakeAvailable(clickhouse_cpp)
 
   add_executable(krn_b1_transport "${CMAKE_CURRENT_SOURCE_DIR}/bench/b1_transport_main.cpp")
-  # clickhouse-cpp's headers through SYSTEM, so its warnings are not ours.
-  get_target_property(_kd_chcpp_inc clickhouse-cpp-lib INTERFACE_INCLUDE_DIRECTORIES)
   target_include_directories(krn_b1_transport SYSTEM PRIVATE ${_kd_chcpp_inc})
   target_link_libraries(krn_b1_transport PRIVATE krn_data clickhouse-cpp-lib ${CMAKE_DL_LIBS})
   krn_apply_warnings(krn_b1_transport)
   message(STATUS "krn-data: KRN_DATA_BUILD_BENCHMARKS=ON, krn_b1_transport enabled "
                  "(clickhouse-cpp v2.6.2 @ 001025cd)")
+
+  # krn_sql_baseline -- the SQL baseline for B2 (ENC-1751; chart-fill SPEC D-d).
+  # B2's graph as ClickHouse window functions (data/bench/sql_baseline/*.sql),
+  # timed over the native protocol under the D13 caps it reads back. A bench
+  # yardstick only: no library target links it and nothing outside data/bench/
+  # names the .sql files (data-layer D1, D2 stand). data/bench/run_sql_baseline.sh
+  # pins cores and runs it.
+  add_executable(krn_sql_baseline "${CMAKE_CURRENT_SOURCE_DIR}/bench/sql_baseline_main.cpp")
+  target_include_directories(krn_sql_baseline SYSTEM PRIVATE ${_kd_chcpp_inc})
+  target_link_libraries(krn_sql_baseline PRIVATE krn_data clickhouse-cpp-lib)
+  krn_apply_warnings(krn_sql_baseline)
+  message(STATUS "krn-data: KRN_DATA_BUILD_BENCHMARKS=ON, krn_sql_baseline enabled")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -191,6 +227,9 @@ if (KRN_DATA_BUILD_TESTS AND TARGET GTest::gtest_main)
   # never krn_connector_market (purity SPEC D9, D13).
   target_link_libraries(krn_data_tests PRIVATE
     krn_data krn_plugin_reference GTest::gtest_main)
+  # ClickHouseL1StoreTest drives ClickHouseNative.hpp with in-memory blocks.
+  target_include_directories(krn_data_tests SYSTEM PRIVATE ${_kd_chcpp_inc})
+  target_link_libraries(krn_data_tests PRIVATE clickhouse-cpp-lib)
   # The DBN fixtures are REAL VENDOR BYTES (data/tests/fixtures/dbn/, see
   # PROVENANCE.md there) and are read from the source tree rather than copied
   # beside the binary: a copy step is one more thing that can silently copy
