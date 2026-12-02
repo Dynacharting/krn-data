@@ -314,6 +314,34 @@ TEST_F(RegionEvaluatorTest, AChainOfWindowsAcrossADataGapGivesTheWideAnswer) {
   }
 }
 
+// When the run ends before the chain's hand-on (one post-gap minute of trades,
+// then no more ingested), the region bucket was never handed on: it is no
+// data, never "computed and empty", narrow and wide alike (review of
+// ENC-1906; a row's time past bEnd + span is not a hand-on).
+TEST_F(RegionEvaluatorTest, AChainNeverHandedOnBeforeTheRunEndsIsNotIngested) {
+  const char* chain =
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"},{"type":"TumblingWindow","periodMs":300000},{"type":"VectorReducer","fn":"max"}]})";
+  auto runEndStore = [&]() {
+    WindowedL1Store& s = store({});
+    s.windows = {Interval{at(0), at(30)}, Interval{at(30), at(90)}, Interval{at(90), at(101)}};
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(12)));
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(100) + 30 * kSecNs, at(101)));
+  };
+  runEndStore();
+  auto narrow = eval(chain, {time(at(10), at(15) - 1)});
+  ASSERT_TRUE(narrow.ok()) << narrow.status().ToString();
+  EXPECT_TRUE(narrow->records.empty());
+  ASSERT_EQ(narrow->notIngested.size(), 1u);
+  EXPECT_EQ(narrow->notIngested[0], (EventTimeRange{at(10), at(15) - 1}));
+
+  runEndStore();
+  auto wide = eval(chain, {time(at(10), at(101) - 1)});
+  ASSERT_TRUE(wide.ok()) << wide.status().ToString();
+  EXPECT_TRUE(wide->records.empty());
+  ASSERT_EQ(wide->notIngested.size(), 1u);
+  EXPECT_EQ(wide->notIngested[0], (EventTimeRange{at(10), at(101) - 1}));
+}
+
 TEST_F(RegionEvaluatorTest, ARegionWithNoIngestedDataIsAllNotIngested) {
   store({{0, 10}});
   auto r = eval(windowMax(), {time(at(40), at(50) - 1)});

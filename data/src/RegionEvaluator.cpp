@@ -143,7 +143,6 @@ public:
     }
     ARROW_ASSIGN_OR_RAISE(const ReplayStats st, std::move(r));
     rows_ += st.rows;
-    if (st.rows != 0) lastRowTs_ = st.lastTsEventNs;
     // The records of the stream that reached the engine: one frame per
     // trades row, one per MBO venue message (the adapter, ENC-1768).
     frames_ = st.adapter.frames;
@@ -170,8 +169,6 @@ public:
     return slots_[slot]->out;
   }
   std::uint64_t rows() const noexcept { return rows_; }
-  // The event time of the last row that reached the engine, if any did.
-  std::optional<std::int64_t> lastRowTs() const noexcept { return lastRowTs_; }
 
 private:
   struct Slot {
@@ -199,7 +196,6 @@ private:
   std::vector<std::unique_ptr<Slot>> slots_;
   std::uint64_t                      rows_   = 0;
   std::uint64_t                      frames_ = 0;
-  std::optional<std::int64_t>        lastRowTs_;
 };
 
 // The start of the whole ingested window before `start`, inside `run`: the

@@ -73,12 +73,12 @@
 //      A bucket is computed when every input it depends on was ingested
 //      (treaty RegionEnd.not_ingested), and the later value that hands a
 //      window's bucket on is one of them. So a bucket [b, b + g) counts as
-//      computed (SETTLED) when the stream has emitted at or after its key, or
-//      when a ROW at or after b + g + span reached the engine (a replayed
-//      range with no rows hands nothing on). Only after the last data of a
-//      run can a bucket be neither: one that emitted nothing there is no
-//      data, not empty, since nothing shows whether it was quiet or never
-//      handed on.
+//      computed (SETTLED) when the stream has emitted at or after its key:
+//      live's hand-on, observed in the output (ENC-1906; a row's time is not
+//      evidence, since a window stamps a closed bucket with its own last
+//      value's time). Only after the last data of a run can a bucket be
+//      unsettled: one after the last emission there is no data, not empty,
+//      since nothing shows whether it was quiet or never handed on.
 //
 // A RECORD MAY BE KEYED JUST BELOW `lo`: the bucket straddling the lower edge
 // (ruling above; treaty's wording is ENC-1877).
