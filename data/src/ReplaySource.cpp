@@ -188,7 +188,7 @@ feed::MboRecord toMboRecord(const BookRecord& r) noexcept {
 
 feed::TradeRecord toTradeRecord(const TickRecord& r) noexcept {
   feed::TradeRecord t;
-  t.tsEventNs   = 0; //FALSIFY2
+  t.tsEventNs   = r.header.tsEventNs;
   t.providerSeq = r.header.providerSeq;
   t.symbolId    = r.header.symbolId;
   t.price       = r.price;
