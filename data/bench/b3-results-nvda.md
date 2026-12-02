@@ -19,7 +19,7 @@ The cost is **not** storage, the planner, the evaluator or the wire:
 - the profile below puts 88% of the time in krn-common's market plugin;
 - that plugin recomputes the whole TA suite on every trade, whatever the tree reads.
 
-Latency is therefore about **rows ÷ 76 k/s per tree**, and a view's trees run one
+Latency is therefore about **rows ÷ 75.5 k/s per tree**, and a view's trees run one
 after another. Per the brief, nothing is optimised in this ticket; the gap and the
 profile are reported for follow-up.
 
@@ -44,11 +44,17 @@ Iterations: the day cells ran 3 cold, 5 warm and 1 discarded warm-up. The month 
 ran 1 cold and 2 warm with no warm-up, because one ohlc-1h run takes ~9 minutes.
 
 † **Contamination.** The load gate (1-minute < 2.5, 5-minute < 4) held when each cell
-started, but other work on the machine raised the load during two cells. The 1-minute
-load read 5.71 after line-1m and 4.59 after ohlc-1h. The two outliers are line-1m
-warm 3 and 5 (24.0 s and 27.2 s, against 21.8–22.5 s), and ohlc-1h warm 2 (613 s
-against 526–527 s). The medians are unaffected. Every failing cell fails by at least
-1.45× the gate on its cleanest run, so the verdict does not depend on these.
+started, but other work on the machine raised the load during the runs. The 1-minute
+load read 5.71 after line-1m and 4.59 after ohlc-1h. The slow runs are:
+
+- line-1m warm 3 and 5: 24.0 s and 27.2 s, against 21.8–22.5 s. This lifts its warm
+  p50 to 22.5 s; the median of the clean runs is 22.0 s.
+- ohlc-1m cold 2 and 3: 89.6 s and 94.5 s, against 87.4–87.7 s. Cold 3's first
+  records arrived at 25.1 s, against ~21.9 s. These two set the cell's cold p50 and p99.
+- ohlc-1h warm 2: 613 s, against 526–527 s.
+
+Every failing cell fails by at least 1.45× the gate on its cleanest run, so the
+verdict does not depend on any of these.
 
 **line-1m passes only on its own.** A chart shows a candle, not a close line. A
 single tree over 1.65 M rows is 22 s, which is seconds, but under a minute only by a
@@ -63,10 +69,11 @@ factor of about three. Any month-scale single tree is over two minutes.
 - **1m** covers 1000 minutes ending at 2026-11-13 00:00Z, on 2026-11-12, the busiest
   ingested day (1,649,055 trades). Only 900 minutes hold trades, so 900 buckets
   return.
-- **1h** covers 1000 hours ending at 2026-11-17 00:00Z. That reaches back past the
-  first ingested day (2026-10-17), so all ~9.9 M NVDA trades are replayed. 333 of the
-  hours hold trades. The two leading UTC-day windows that were never ingested come
-  back as `notIngested` (D-p), one pair per tree.
+- **1h** covers 1000 hours ending at 2026-11-17 00:00Z, starting at 2026-10-06 08:00Z.
+  That reaches eleven days past the first ingest window (2026-10-17), so all ~9.9 M
+  NVDA trades are replayed. 333 of the hours hold trades. Each tree reports two
+  never-ingested sub-ranges as `notIngested` (D-p), never as an error. One of them is
+  the span before 2026-10-17; this write-up did not identify the other.
 - **1d** would cover 1000 days. At the pin, `TumblingWindow`, `BucketTime` and
   `Interval` all cap `periodMs` at 3 600 000 (krn `TreeBuilder.cpp:2346`). A daily
   window does not build, and `krn_fill` answers `REGION_ERROR_CODE_UNFILLABLE`:
@@ -100,7 +107,7 @@ On **every trade**, krn-common's market plugin does two things
 This happens whatever fields the tree reads; `MarketFieldMap.taEnabled` defaults to
 true. An OHLC tree reads only `lastPrice`, so nearly all of this work is thrown away.
 The cost is ~13 µs per row, flat (1.65 M rows in 21.9 s, and 9.9 M in 131 s, are both
-~76 k rows/s).
+~75.5 k rows/s).
 
 Two smaller multipliers sit on top:
 
@@ -109,13 +116,13 @@ Two smaller multipliers sit on top:
   scratch, so a view costs 4×. D-q gives `krn_fill` no cache, so the shared rows are
   read and replayed four times.
 - **Cold and warm are the same.** ClickHouse's share is below the noise: page-cache
-  residency read back 0/23 467 pages before every cold run, and cold p50 is within 3%
-  of warm p50 in every cell.
+  residency read back 0/23 467 pages before every cold run, and cold p50 is within
+  3.1% of warm p50 in every cell.
 
 ### The gap
 
-To pass D-y, a month 1h OHLC (~526 s) must come in under 60 s, which is **≥ 9×**
-faster. The profile points at where that could come from. These are not done here,
+To pass D-y, a month 1h OHLC (~526 s) must come in under 60 s, which is **≥ 8.8×**
+faster (526 s ÷ 60 s = 8.8×). The profile points at where that could come from. These are not done here,
 and each would be its own ticket:
 
 - skip or narrow the per-trade TA recompute when the tree reads no TA field (the
@@ -145,7 +152,9 @@ and each would be its own ticket:
   - ClickHouse: `encultured-clickhouse-50`, `STACK_PORT_OFFSET=50`, database `krn`.
   - Release build.
 - **Pins:**
-  - krn-data `95e1c84`;
+  - krn-data `95e1c84`. The day cells' log records `e56ff29` plus uncommitted changes,
+    because they started before that working tree was committed as `95e1c84`. The
+    month cells ran at `95e1c84` itself.
   - krn-common `7febb538936de420846f7e074c2d2a0de63e1517`;
   - krn `70efc8a0b4db243ed04b1558aa46351c293dfdf7`.
 

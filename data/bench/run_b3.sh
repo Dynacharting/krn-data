@@ -26,7 +26,7 @@
 #             trading hours; the region is the largest the data allows.
 #   ohlc-1d   the same at one-day buckets. At the pinned engine `TumblingWindow`
 #             (and BucketTime, Interval) refuses a period over one hour, so this
-#             cell is answered REJECTED and recorded as that finding.
+#             cell is answered UNFILLABLE (the period cap leaves no event-time key) and recorded as that finding.
 #   line-1m   a line: one tree, the 1-minute close (last of lastPrice), over the
 #             ohlc-1m region.
 #   line-1h   the same line at 1 hour over the ohlc-1h region (the whole month).
