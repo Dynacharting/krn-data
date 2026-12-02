@@ -107,7 +107,7 @@ struct Args {
   std::vector<std::string> trees;
   std::string              host = "127.0.0.1";
   int                      nativePort = 9000;
-  std::string              database = krn::data::kL1Database;
+  std::string              database{krn::data::kL1Database};
   std::string              hostDataDir;
   std::string              serverDataDir = "/var/lib/clickhouse/";
   int                      coldIters = 3;
