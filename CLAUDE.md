@@ -59,6 +59,16 @@ an ingested day: `STACK_PORT_OFFSET=<n> build/data/krn_l1_read --symbol NVDA --k
 --day YYYYMMDD --expect-rows <the count krn_ingest verify prints>`. Exit 0 read, 1 a finding
 (not complete, count mismatch), 2 could not run.
 
+Replay (ENC-1773): `ReplaySource` (`ReplaySource.hpp`) is in its own library,
+`krn_data_replay`, because it links krn-common's `krn_connector_market`; `krn_data` and
+`krn_data_tests` never link the plugin, so its tests are the separate `krn_data_replay_tests`.
+Market rows reach the engine **only** through krn-common's `RecordAdapter` →
+`IngressApplier` (never `Dispatcher::onRecord` as well: that would ingest each trade twice).
+Plugins are `registerWith`'d and never started. One engine per process at a time: it resets
+the plugin-written registries on construction. Live check: `STACK_PORT_OFFSET=<n>
+build/data/krn_replay --symbol NVDA --kind trades --day YYYYMMDD` replays twice and compares
+the captured bytes. Exit 0 identical with no timer armed, 1 a finding, 2 could not run.
+
 This repo's names are `KRN_DATA_BUILD_*` (options) and `KRN_DATA_KRN_*` (the pin). Never
 add a `KRN_BUILD_*` option here, and never reuse the engine data layer's
 `KRN_DATA_ARROW_*`, `KRN_DATA_DBN_*` or `KRN_DATA_TEST_*` names for anything else.

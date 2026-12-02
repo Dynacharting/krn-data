@@ -113,7 +113,8 @@ control when built: its closure must trip a forbidden pattern (it links `krn::ar
 | `tests/fixtures/dbn/` | **real Databento DBN bytes**, Apache-2.0 — see `PROVENANCE.md` there |
 | `include/krn/data/IProviderAdapter.hpp` | sketch — the `IProviderAdapter` / `INormalizer` interfaces. `DatabentoAdapter` deliberately does **not** implement it yet: that interface carries `subscribeFrame` / `snapshotRequestFrame` / `fetchHistory`, which are live-gateway and HTTP concerns outside ENC-1482's scope |
 | `include/krn/data/Shim.hpp` | sketch — ENC-1485 and the post-measurement plan |
-| `include/krn/data/ISource.hpp` | sketch — `ISource`, `LiveSource`, `ReplaySource`, `SplicedSource` |
+| `include/krn/data/ReplaySource.hpp` + `include/krn/data/ReplayCapture.hpp` + `src/ReplaySource.cpp` + `tools/krn_replay_main.cpp` | **real**, in `krn_data_replay` (not `krn_data`: it links krn-common's market plugin) — L1 rows, merged in (ts_event, provider_seq) order, into a pool-less `Dispatcher` through krn-common's `RecordAdapter` → `IngressApplier`, the only route for market rows; plugins `registerWith`'d, never started (ENC-1773, chart-fill D-l, §2.4). Tests are the separate `krn_data_replay_tests` binary; `krn_replay` is its live check against L1 |
+| `include/krn/data/ISource.hpp` | sketch — `ISource`, `LiveSource`, `SplicedSource`. Its `ReplaySource` is superseded by the built one above |
 | `include/krn/data/ISinkNode.hpp` | sketch — research output, parity recording |
 | `schema/clickhouse.sql` | the L1 DDL — ENC-1480 |
 

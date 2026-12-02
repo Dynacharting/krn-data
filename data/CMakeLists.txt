@@ -167,6 +167,31 @@ target_link_libraries(krn_l1_read PRIVATE krn_data)
 krn_apply_warnings(krn_l1_read)
 
 # ---------------------------------------------------------------------------
+# krn_data_replay -- ReplaySource (ENC-1773; chart-fill SPEC D-l, §2.4).
+# ---------------------------------------------------------------------------
+# L1 rows into a pool-less Dispatcher through krn-common's market plugin
+# (RecordAdapter -> IngressApplier). A SEPARATE library from krn_data, so the
+# plugin is acquired only by what replays (krn_fill, D-e) and never by
+# krn_data, krn_ingest or krn_data_tests: the edge is krn-data -> krn-common
+# (D-w), and it stays out of the L1 codec.
+add_library(krn_data_replay STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/ReplaySource.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/ReplaySource.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/ReplayCapture.hpp"
+)
+target_include_directories(krn_data_replay PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(krn_data_replay PUBLIC krn_data krn_connector_market)
+krn_apply_warnings(krn_data_replay)
+
+# krn_replay -- replays one (symbol, kind, day) out of L1 twice through
+# ReplaySource and compares the captured bytes (ENC-1773). An executable for
+# krn_ingest's reason: it needs a live server, and its exit code is the
+# verdict (0 identical and no timer armed, 1 a finding, 2 could not run).
+add_executable(krn_replay "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_replay_main.cpp")
+target_link_libraries(krn_replay PRIVATE krn_data_replay)
+krn_apply_warnings(krn_replay)
+
+# ---------------------------------------------------------------------------
 # krn_b2_bench -- B2, rows/sec through the DAG per step (ENC-1487).
 # ---------------------------------------------------------------------------
 # Behind KRN_DATA_BUILD_BENCHMARKS and NOT registered with ctest, for the same
@@ -264,4 +289,18 @@ if (KRN_DATA_BUILD_TESTS AND TARGET GTest::gtest_main)
   add_test(NAME krn_data_tests
     COMMAND krn_data_tests
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:krn_data_tests>")
+
+  # ENC-1773: ReplaySource links the market plugin, which krn_data_tests must
+  # never link (above), so its cases are a binary of their own. It reads the
+  # delivered NVDA trades job and the MSFT sample; a missing file FAILS.
+  file(GLOB KRN_DATA_REPLAY_TEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay/*.cpp")
+  add_executable(krn_data_replay_tests ${KRN_DATA_REPLAY_TEST_SOURCES})
+  target_link_libraries(krn_data_replay_tests PRIVATE krn_data_replay GTest::gtest_main)
+  target_compile_definitions(krn_data_replay_tests PRIVATE
+    KRN_DATA_SAMPLE_DIR="${KRN_DATA_SAMPLE_DIR}"
+    KRN_DATA_NVDA_TRADES_JOB="${KRN_DATA_NVDA_TRADES_JOB}")
+  krn_apply_warnings(krn_data_replay_tests)
+  add_test(NAME krn_data_replay_tests
+    COMMAND krn_data_replay_tests
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:krn_data_replay_tests>")
 endif()
