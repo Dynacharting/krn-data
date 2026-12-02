@@ -533,6 +533,9 @@ TEST(RegionEvaluatorKeys, TheFilterForAnyOrderedKeyIsInItsOwnDtype) {
   EXPECT_TRUE(regionKeepsKey(f, F(9.75), F(9.9), F(20))) << "straddles lo";
   EXPECT_TRUE(regionKeepsKey(f, F(20), F(10), F(20))) << "starts at hi";
   EXPECT_FALSE(regionKeepsKey(f, F(20.25), F(10), F(20)));
+  // A grid below the float spacing at v (v + grid rounds to v): a bucket
+  // starting exactly at lo is still kept.
+  EXPECT_TRUE(regionKeepsKey(f, F(1e16), F(1e16), F(2e16)));
 
   OutputKey i;
   i.name  = "level";
