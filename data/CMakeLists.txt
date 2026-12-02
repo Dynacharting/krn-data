@@ -124,11 +124,39 @@ add_library(krn_data STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src/ClickHouseL1Store.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/IHistoryBackend.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/ClickHouseNative.hpp"
+  # ENC-1772: the SELECT renderer (out of ClickHouseL1Store.cpp, so it needs no
+  # clickhouse-cpp), krn_shim_sql_lint's check, and the region planner.
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/L1Select.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/L1Select.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/SqlLint.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/SqlLint.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/L1Planner.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/L1Planner.hpp"
 )
+
+# ENC-1772: SqlLint names aggregates from the SERVER-DERIVED vocabulary the DDL
+# lint already reads (schema/clickhouse_aggregates.txt), generated into the
+# build here so the two lints share one list. Re-configures when it changes.
+set(_kd_agg_list "${CMAKE_CURRENT_SOURCE_DIR}/schema/clickhouse_aggregates.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_kd_agg_list}")
+file(STRINGS "${_kd_agg_list}" _kd_agg_names REGEX "^[A-Za-z_][A-Za-z0-9_]*$")
+list(LENGTH _kd_agg_names _kd_agg_count)
+if (_kd_agg_count LESS 100)
+  message(FATAL_ERROR "krn-data: ${_kd_agg_list} yields ${_kd_agg_count} aggregate names; "
+                      "the SQL lint would be naming almost nothing")
+endif()
+set(_kd_agg_inc "")
+foreach (_n IN LISTS _kd_agg_names)
+  string(APPEND _kd_agg_inc "\"${_n}\",\n")
+endforeach()
+set(_kd_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(CONFIGURE OUTPUT "${_kd_gen_dir}/krn/data/generated/ClickHouseAggregates.inc"
+     CONTENT "// Generated from data/schema/clickhouse_aggregates.txt. Do not edit.\n${_kd_agg_inc}")
 
 # PUBLIC: a consumer of krn_data sees the L1 schema headers.
 target_include_directories(krn_data PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(krn_data PRIVATE "${_kd_gen_dir}")
 
 # krn_engine, and not `krn`: this library needs the engine's FieldSource and
 # SymbolTable, and must not acquire the market connector by accident.
@@ -165,6 +193,14 @@ krn_apply_warnings(krn_ingest)
 add_executable(krn_l1_read "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_l1_read_main.cpp")
 target_link_libraries(krn_l1_read PRIVATE krn_data)
 krn_apply_warnings(krn_l1_read)
+
+# krn_shim_sql_lint -- no generated L1 statement carries computation (ENC-1772;
+# chart-fill SPEC §2.2 I1, D-d; data-layer D2; docs/data-layer.md §5.4). Its
+# ctest cases are below with the tests: the planner's generated statements, the
+# clean fixture, the forbidden fixture line by line, and the WILL_FAIL case.
+add_executable(krn_shim_sql_lint "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_shim_sql_lint_main.cpp")
+target_link_libraries(krn_shim_sql_lint PRIVATE krn_data)
+krn_apply_warnings(krn_shim_sql_lint)
 
 # ---------------------------------------------------------------------------
 # krn_data_replay -- ReplaySource (ENC-1773; chart-fill SPEC D-l, §2.4).
@@ -284,11 +320,29 @@ if (KRN_DATA_BUILD_TESTS AND TARGET GTest::gtest_main)
     KRN_DATA_NVDA_TRADES_JOB="${KRN_DATA_NVDA_TRADES_JOB}"
     KRN_DATA_NVDA_MBO_JOB="${KRN_DATA_NVDA_MBO_JOB}"
     KRN_DATA_DBN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/dbn"
+    KRN_DATA_SQL_LINT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sql_lint"
+    KRN_DATA_SCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/schema"
     KRN_TEST_SOURCE_DIR="${_kd_test_source_root}")
   krn_apply_warnings(krn_data_tests)
   add_test(NAME krn_data_tests
     COMMAND krn_data_tests
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:krn_data_tests>")
+
+  # ENC-1772: krn_shim_sql_lint as ctest cases. Every statement the planner
+  # generates over its grid must pass, and the run must have checked at least
+  # one (exit 2 otherwise). The forbidden fixture must be rejected LINE BY
+  # LINE (--expect-violation exits 1 on any line the lint passes), and, as
+  # docs/data-layer.md §5.4 asks, the same fixture linted plainly is a
+  # WILL_FAIL case -- the deliberately-violating fixture.
+  set(_kd_lint_fx "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sql_lint")
+  add_test(NAME krn_shim_sql_lint_planner COMMAND krn_shim_sql_lint --planner)
+  add_test(NAME krn_shim_sql_lint_clean
+    COMMAND krn_shim_sql_lint "${_kd_lint_fx}/clean.sql")
+  add_test(NAME krn_shim_sql_lint_forbidden
+    COMMAND krn_shim_sql_lint --expect-violation "${_kd_lint_fx}/forbidden.sql")
+  add_test(NAME krn_shim_sql_lint_violation_fails
+    COMMAND krn_shim_sql_lint "${_kd_lint_fx}/forbidden.sql")
+  set_tests_properties(krn_shim_sql_lint_violation_fails PROPERTIES WILL_FAIL TRUE)
 
   # ENC-1773: ReplaySource links the market plugin, which krn_data_tests must
   # never link (above), so its cases are a binary of their own. It reads the
