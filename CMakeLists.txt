@@ -29,21 +29,42 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# ---- The engine pin (purity SPEC D5) ----
-# A full 40-character commit of Dynacharting/krn master. Bumping it is a
-# one-line diff here; KRN_DATA_KRN_TARGETS is what the engine defines in
-# consumed mode at that commit, and changes in the same diff when it changes.
-set(_kd_pin_repository "https://github.com/Dynacharting/krn.git")
-set(_kd_pin_commit     "da161fc711206e61848ad8963306556c7e6bfd31")
+# ---- The engine pin: krn only through krn-common (chart fill SPEC D-w) ----
+# krn-data fetches ONE thing, krn-common at a full 40-character commit of its
+# main, and takes the engine (Dynacharting/krn) transitively from krn-common's
+# own pin. The edge is krn-data -> krn-common -> krn, never the reverse.
+#
+# KRN_DATA_KRN_COMMIT is not fetched. It is the engine SHA this repo is
+# written against, and cmake/KrnEngine.cmake fails the configure unless it
+# equals krn-common's KRN_COMMON_KRN_COMMIT and the engine HEAD actually
+# fetched: one engine SHA, or no build. Engine upgrades go to krn-common
+# first; the krn-data bump is then one diff naming both SHAs (plus
+# KRN_DATA_KRN_TARGETS if the engine's consumed-mode targets changed).
+set(_kd_pin_common_repository "https://github.com/Dynacharting/krn-common.git")
+set(_kd_pin_common_commit     "5b3136e915e174806cc0e5645763732312a0ffc9")
+set(_kd_pin_commit            "a5911390715552e283ad4927ad56c659265a0acd")
 set(KRN_DATA_KRN_TARGETS krn_engine krn_host krn_plugin_reference)
 
-# ENC-1633. -DKRN_DATA_KRN_COMMIT=<sha> (and -DKRN_DATA_KRN_REPOSITORY=<url>)
-# measure another engine commit without editing this file. The fetch checks
-# in cmake/KrnEngine.cmake still apply to the override. The defaults are
-# deliberately NOT cache entries: a cached default would survive a pin bump in
-# an existing build tree. A -D value is cached, so it sticks to that build
-# tree until `-U KRN_DATA_KRN_COMMIT`, and every configure says so.
-foreach (_kd_v IN ITEMS REPOSITORY COMMIT)
+# Before D-w this repo fetched krn itself from KRN_DATA_KRN_REPOSITORY. A
+# value left in an old build tree's cache would now be silently ignored.
+if (DEFINED KRN_DATA_KRN_REPOSITORY)
+  message(FATAL_ERROR
+    "krn-data: KRN_DATA_KRN_REPOSITORY='${KRN_DATA_KRN_REPOSITORY}' is set, but "
+    "krn-data no longer fetches krn: it takes the engine through krn-common's "
+    "pin (chart fill SPEC D-w). Clear it with -U KRN_DATA_KRN_REPOSITORY; to "
+    "build another engine use -DKRN_DATA_KRN_COMMON_COMMIT=<krn-common sha> or "
+    "-DFETCHCONTENT_SOURCE_DIR_KRN=<krn checkout>.")
+endif()
+
+# ENC-1633, carried to krn-common. -DKRN_DATA_KRN_COMMON_COMMIT=<sha> (and
+# -DKRN_DATA_KRN_COMMON_REPOSITORY=<url>) build another krn-common without
+# editing this file; -DKRN_DATA_KRN_COMMIT=<sha> asserts another engine SHA.
+# Every check in cmake/KrnEngine.cmake still applies, so an engine SHA that
+# disagrees with krn-common's pin fails. The defaults are deliberately NOT
+# cache entries: a cached default would survive a pin bump in an existing
+# build tree. A -D value is cached, so it sticks to that build tree until
+# `-U <name>`, and every configure says so.
+foreach (_kd_v IN ITEMS COMMON_REPOSITORY COMMON_COMMIT COMMIT)
   string(TOLOWER "${_kd_v}" _kd_lc)
   if (DEFINED KRN_DATA_KRN_${_kd_v} AND NOT KRN_DATA_KRN_${_kd_v} STREQUAL _kd_pin_${_kd_lc})
     message(WARNING
