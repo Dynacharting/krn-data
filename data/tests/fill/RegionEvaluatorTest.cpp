@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "krn/data/FillProcess.hpp"
+#include "krn/data/FillServer.hpp"
 #include "krn/data/RegionEvaluator.hpp"
 #include "krn/data/ReplaySource.hpp"
 #include "krn/data/Verdict.hpp"
@@ -322,22 +323,20 @@ TEST_F(RegionEvaluatorTest, AColdRegionBucketWidensByAWholeWindowUntilWarm) {
   EXPECT_EQ(r->stats.widenings, 1u);
   EXPECT_EQ(r->stats.engines, 3u) << "the probe, the cold attempt, the widened one";
   for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
-  const auto widened = r->records;
+  FillRequest fr;
+  fr.reqId = "w";
+  const auto widened = encodeFillReply(fr, *r, 1000);
 
   // The same region evaluated from all the history at once (one window, the
-  // live shape): the same records, byte for byte where it matters.
+  // live shape): the same reply, byte for byte.
   WindowedL1Store& s2 = store({});
   s2.windows = {Interval{at(0), at(30)}};
   s2.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(19)));
   s2.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(20), at(30)));
   auto full = eval(windowThenPack(), {time(at(20), at(23) - 1)});
   ASSERT_TRUE(full.ok()) << full.status().ToString();
-  ASSERT_EQ(full->records.size(), widened.size());
-  for (std::size_t i = 0; i < widened.size(); ++i) {
-    EXPECT_EQ(full->records[i].key[0].i64, widened[i].key[0].i64) << i;
-    EXPECT_TRUE(full->records[i].value.value == widened[i].value.value) << i;
-    EXPECT_EQ(full->records[i].value.eventTimeNs, widened[i].value.eventTimeNs) << i;
-  }
+  EXPECT_EQ(minutes(*full), (std::set<std::int64_t>{20, 21, 22}));
+  EXPECT_EQ(encodeFillReply(fr, *full, 1000), widened);
 }
 
 TEST_F(RegionEvaluatorTest, ABucketStillColdWhenTheDataRunsOutIsNotIngested) {
