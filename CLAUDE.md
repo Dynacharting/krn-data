@@ -119,6 +119,13 @@ ClickHouse as `resolveNativeConfig`. It prints `krn_fill: listening on <addr>:<p
 ready, and exits 0 on SIGINT/SIGTERM or 2 if it could not run. Tests are in `krn_fill_tests`
 (`FillServerTest.cpp`, over a real socket).
 
+B3 (ENC-1778, chart fill D-y): the benchmark configure plus a ClickHouse with ingested days, then
+`STACK_PORT_OFFSET=<n> KRN_B3_LOCK=<lock> data/bench/run_b3.sh build`. It starts its own pinned
+`krn_fill`, and `krn_b3_bench` times each cell over the wire, cold and warm, to its last
+`region-end`. The cells are OHLC at 1m, 1h and 1d, and a line at 1m and 1h. It reads the D13 caps
+back, and any p99 of 60 s or more is a D-y finding. Results and profile:
+`data/bench/b3-results-nvda.md`. Exit 0 every cell passed, 1 a finding, 2 could not run.
+
 This repo's names are `KRN_DATA_BUILD_*` (options) and `KRN_DATA_KRN_*` (the pin). Never
 add a `KRN_BUILD_*` option here, and never reuse the engine data layer's
 `KRN_DATA_ARROW_*`, `KRN_DATA_DBN_*` or `KRN_DATA_TEST_*` names for anything else.
