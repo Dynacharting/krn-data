@@ -193,7 +193,9 @@ bool regionKeepsKey(const OutputKey& key, const OutputKeyScalar& v, const Output
     return lo.i64 <= v.i64 && v.i64 <= hi.i64;
   }
   if (v.f64 > hi.f64) return false;
-  if (key.grid) return v.f64 + key.grid->f64 > lo.f64;
+  // v >= lo first: when the grid is below the float spacing at v, v + grid
+  // rounds back to v and a bucket starting at lo would be dropped.
+  if (key.grid) return v.f64 >= lo.f64 || v.f64 + key.grid->f64 > lo.f64;
   return lo.f64 <= v.f64;
 }
 
