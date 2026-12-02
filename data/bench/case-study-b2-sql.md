@@ -68,7 +68,8 @@ ClickHouse's faster `stddevPop`.
 
 ## The numbers
 
-Rows/s, NVDA trades. krn is step 3 at one pool thread; SQL is warm.
+Rows/s, NVDA trades. B1 is native protocol, warm. krn is step 3 at one pool thread
+(10-27 default is the rerun of a noisy row, §3.1). SQL is warm. All from §4 of the B2 results file.
 
 | day | graph | B1 (transport only) | krn step 3 | SQL same-algorithm | SQL one-pass |
 |---|---|---:|---:|---:|---:|
@@ -81,16 +82,20 @@ Rows/s, NVDA trades. krn is step 3 at one pool thread; SQL is warm.
 
 **Do the answers agree?** On every day and both graphs, in both SQL variants, raw,
 volume, min, max, range, count, sum and mean of size, and median are **bit-identical to
-krn on every row**. stddev and variance of price differ, because the summation order
-differs:
+krn on every row**. The order-dependent columns differ in the last bits: mean and sum of
+price, and stddev and variance of size, by at most 6e-14 relative in either variant.
+stddev and variance of price differ more:
 
 | SQL variant | stddev[price] max rel. deviation from krn | variance[price] |
 |---|---:|---:|
 | same-algorithm | 4.16e-11 | 8.33e-11 |
-| one-pass | about 1e-6 (one 3-trade flat window: 100%) | about 1e-6 (same row: 100%) |
+| one-pass | 1.23e-6 / 3.64e-6 / **1** | 2.47e-6 / 7.29e-6 / **1** |
 
-Checked against an exact reference, krn is within 3.5e-14; one-pass SQL is up to 1.6e-4
-off on a non-flat window, and returns 2.2e-6 where the true answer is 0.
+(One-pass by day, 10-27 / 10-29 / 11-05. The 1, i.e. 100%, is 11-05 row 2: a window of
+three trades at one price, where krn gives 0 and the SQL 2.2e-6.)
+
+Checked against an exact reference, krn is within 3.5e-14 on stddev and variance of
+price; one-pass SQL is up to 1.6e-4 off on a non-flat window.
 
 ## What it means
 
