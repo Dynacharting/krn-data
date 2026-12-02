@@ -486,3 +486,87 @@ In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-histo
 [ 91%] Building CXX object data/CMakeFiles/krn_data.dir/src/Gaps.cpp.o
 [ 91%] Building CXX object data/CMakeFiles/krn_data.dir/src/VenueCalendar.cpp.o
 [ 91%] Building CXX object data/CMakeFiles/krn_data.dir/src/IngestJob.cpp.o
+[ 91%] Building CXX object data/CMakeFiles/krn_data.dir/src/ClickHouseL1Store.cpp.o
+In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/contrib/absl/absl/base/options.h:73,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/contrib/absl/absl/base/config.h:66,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/contrib/absl/absl/numeric/int128.h:33,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/clickhouse/types/types.h:3,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/clickhouse/columns/column.h:3,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/clickhouse/block.h:3,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/data/include/krn/data/ClickHouseNative.hpp:16,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/data/src/ClickHouseL1Store.cpp:4:
+/usr/include/c++/16/ciso646:49:6: warning: #warning "<ciso646> is not a standard header since C++20, use <version> to detect implementation-specific macros" [-Wcpp]
+   49 | #    warning "<ciso646> is not a standard header since C++20, use <version> to detect implementation-specific macros"
+      |      ^~~~~~~
+[ 92%] Building CXX object data/CMakeFiles/krn_data.dir/src/L1Select.cpp.o
+[ 92%] Building CXX object data/CMakeFiles/krn_data.dir/src/SqlLint.cpp.o
+[ 92%] Building CXX object data/CMakeFiles/krn_data.dir/src/L1Planner.cpp.o
+[ 92%] Linking CXX static library libkrn_data.a
+[ 92%] Built target krn_data
+[ 92%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/ClickHouseL1StoreTest.cpp.o
+[ 92%] Building CXX object data/CMakeFiles/krn_ingest.dir/tools/krn_ingest_main.cpp.o
+[ 92%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/DatabentoAdapterTest.cpp.o
+[ 94%] Building CXX object data/CMakeFiles/krn_l1_read.dir/tools/krn_l1_read_main.cpp.o
+[ 94%] Building CXX object data/CMakeFiles/krn_shim_sql_lint.dir/tools/krn_shim_sql_lint_main.cpp.o
+[ 95%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/DatabentoCsvTest.cpp.o
+[ 95%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/FixedPointTest.cpp.o
+In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/contrib/absl/absl/base/options.h:73,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/contrib/absl/absl/base/config.h:66,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/contrib/absl/absl/numeric/int128.h:33,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/clickhouse/types/types.h:3,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/clickhouse/columns/column.h:3,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/clickhouse/block.h:3,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/data/include/krn/data/ClickHouseNative.hpp:16,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/data/tests/ClickHouseL1StoreTest.cpp:7:
+/usr/include/c++/16/ciso646:49:6: warning: #warning "<ciso646> is not a standard header since C++20, use <version> to detect implementation-specific macros" [-Wcpp]
+   49 | #    warning "<ciso646> is not a standard header since C++20, use <version> to detect implementation-specific macros"
+      |      ^~~~~~~
+[ 95%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/GapsTest.cpp.o
+[ 95%] Linking CXX executable krn_ingest
+[ 95%] Linking CXX executable krn_shim_sql_lint
+[ 95%] Linking CXX executable krn_l1_read
+[ 95%] Linking CXX static library libkrn_connector_market.a
+[ 95%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/IngestDbnJobTest.cpp.o
+[ 95%] Built target krn_connector_market
+[ 96%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/IngestSnapshotTest.cpp.o
+[ 96%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/IngestWindowsTest.cpp.o
+[ 96%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/L1PlannerTest.cpp.o
+[ 96%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/RecordIngressParityTest.cpp.o
+[ 96%] Built target krn_ingest
+[ 96%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/SchemaRoundTripTest.cpp.o
+[ 96%] Built target krn_shim_sql_lint
+[ 97%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/SnapshotArrowNvdaTest.cpp.o
+[ 97%] Built target krn_l1_read
+[ 97%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/SqlLintTest.cpp.o
+In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/contrib/absl/absl/base/options.h:73,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/contrib/absl/absl/base/config.h:66,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/contrib/absl/absl/numeric/int128.h:33,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/clickhouse/types/types.h:3,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/clickhouse/columns/column.h:3,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/build/_deps/clickhouse_cpp-src/clickhouse/block.h:3,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/data/include/krn/data/ClickHouseNative.hpp:16,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1876-krn-data/data/tests/SqlLintTest.cpp:5:
+/usr/include/c++/16/ciso646:49:6: warning: #warning "<ciso646> is not a standard header since C++20, use <version> to detect implementation-specific macros" [-Wcpp]
+   49 | #    warning "<ciso646> is not a standard header since C++20, use <version> to detect implementation-specific macros"
+      |      ^~~~~~~
+[ 98%] Building CXX object data/CMakeFiles/krn_data_replay.dir/src/ReplaySource.cpp.o
+[ 98%] Building CXX object data/CMakeFiles/krn_data_replay.dir/src/RegionEvaluator.cpp.o
+[ 98%] Building CXX object data/CMakeFiles/krn_data_tests.dir/tests/VenueCalendarTest.cpp.o
+[ 98%] Building CXX object data/CMakeFiles/krn_data_replay.dir/src/FillProcess.cpp.o
+[ 98%] Linking CXX executable krn_data_tests
+[ 98%] Linking CXX static library libkrn_data_replay.a
+[ 98%] Built target krn_data_replay
+[100%] Building CXX object data/CMakeFiles/krn_region.dir/tools/krn_region_main.cpp.o
+[100%] Building CXX object data/CMakeFiles/krn_data_replay_tests.dir/tests/replay/ReplaySourceTest.cpp.o
+[100%] Building CXX object data/CMakeFiles/krn_fill_tests.dir/tests/fill/FillProcessTest.cpp.o
+[100%] Building CXX object data/CMakeFiles/krn_replay.dir/tools/krn_replay_main.cpp.o
+[100%] Building CXX object data/CMakeFiles/krn_fill_tests.dir/tests/fill/RegionEvaluatorTest.cpp.o
+[100%] Built target krn_data_tests
+[100%] Linking CXX executable krn_region
+[100%] Linking CXX executable krn_replay
+[100%] Linking CXX executable krn_fill_tests
+[100%] Linking CXX executable krn_data_replay_tests
+[100%] Built target krn_region
+[100%] Built target krn_replay
+[100%] Built target krn_fill_tests
+[100%] Built target krn_data_replay_tests
