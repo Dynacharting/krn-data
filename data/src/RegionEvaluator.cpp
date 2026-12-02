@@ -507,7 +507,7 @@ enum class Collected { Done, Widen };
 // are records, a cold bucket returns none of its outputs, and it is left out
 // of the computed span, so it is answered as no data (D-p, Nick 18:59Z).
 Collected collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_t warmFrom,
-                  std::int64_t bEnd, std::optional<std::int64_t> lastRow, bool canWiden) {
+                  std::int64_t bEnd, bool handedOn, bool canWiden) {
   RegionResult& res = t.res;
   const std::int64_t g = t.g;
   std::optional<std::int64_t> maxKey;
@@ -541,15 +541,16 @@ Collected collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_
   // SETTLED: a bucket is computed when every input it depends on was
   // ingested (treaty RegionEnd.not_ingested), and the value that hands
   // it on is one of them. A bucket [b, b + g) is settled when the
-  // stream has emitted at or after it (its key, or a later one), or
-  // when a ROW at or after b + g + span reached the engine (every
-  // window's hand-on has had its later value; a replayed range with no
-  // rows hands nothing on, so the range alone settles nothing). Past
-  // both, at the end of the data in a run, a bucket that emitted
-  // nothing may only not have been handed on: no data, not empty.
+  // stream has emitted at or after it (its key, or a later one): live's
+  // own hand-on, observed. `handedOn` says the stream emitted at or after
+  // bEnd, so every region bucket is settled. A row's time is not evidence
+  // (ENC-1906): a window stamps a closed bucket with its own last value's
+  // time, so through a chain of windows one later row hands nothing on.
+  // At the end of the data in a run, a bucket after the last emission may
+  // only not have been handed on: no data, not empty.
   std::int64_t settledEnd = warmFrom;
+  if (handedOn) settledEnd = bEnd;
   if (maxKey) settledEnd = std::max(settledEnd, *maxKey + g);
-  if (lastRow) settledEnd = std::max(settledEnd, floorTo(satSub(*lastRow, t.span), g));
   settledEnd = std::min(settledEnd, bEnd);
   // Computed: [warmFrom, settledEnd) minus the cold buckets.
   std::int64_t from = warmFrom;
@@ -734,15 +735,22 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       }
       return false;
     };
+    auto outputs = [&]() {
+      std::size_t n = 0;
+      for (std::size_t s : warm) n += eng->captured(s).size();
+      return n;
+    };
     for (std::int64_t step = g; readTo < run.toNs;) {
       if (std::all_of(warm.begin(), warm.end(), handedOn)) break;
       const std::int64_t next = std::min(run.toNs, satAdd(readTo, step));
-      const std::uint64_t before = eng->rows();
+      const std::size_t before = outputs();
       st = eng->replay(l1, t0.symbol, t0.kind, readTo, next);
       if (st.IsCancelled() && cancelled(cancel)) return st;
       if (!st.ok()) return failAll(members(warm), st);
       readTo = next;
-      step   = eng->rows() != before ? g : satAdd(step, step);
+      // Back to one bucket only once the tree answers: rows that make no
+      // output (book maintenance a tree does not read) keep doubling.
+      step = outputs() != before ? g : satAdd(step, step);
     }
     // A tree with a cold region bucket widens alone, from one whole ingested
     // window earlier, as it would evaluated on its own; when the run's start
@@ -752,7 +760,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     for (std::size_t s : warm) {
       Tree& t = *grp.members[s];
       t.res.stats.rows += eng->rows();
-      if (collect(t, eng->captured(s), warmFrom, bEnd, eng->lastRowTs(), wider < start) ==
+      if (collect(t, eng->captured(s), warmFrom, bEnd, handedOn(s), wider < start) ==
           Collected::Widen) {
         ++t.res.stats.widenings;
         widen.push_back(s);
