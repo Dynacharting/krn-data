@@ -712,37 +712,23 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     if (!st.ok()) return failAll(members(warm), st);
     // HISTORY = LIVE ACROSS A DATA GAP (ENC-1906). Live hands a bucket on at
     // the NEXT EVENT after it, however far away: Friday's last bar closes on
-    // Monday's first trade. So the replay reads on until EVERY tree's output
-    // has emitted a key at or after bEnd (in event-time order, every region
-    // bucket before it has then been handed on, through every window of the
-    // tree), or the run's ingested data ends. The output, not a row's time,
-    // is the evidence: a window stamps a closed bucket with its own last
-    // value's time, so after a gap one row does not carry a hand-on through
-    // a chain of windows. Reads double from one bucket across empty ranges
-    // and drop back to one bucket once rows arrive. A bucket's answer then
-    // never depends on how far past it the request reaches, and the quiet
-    // buckets after it are settled (empty), not no data. Event time only,
-    // from L1's own rows and coverage: no wall clock.
-    std::vector<std::size_t> seen(grp.members.size(), 0);
-    auto handedOn = [&](std::size_t s) {
-      const Tree& t = *grp.members[s];
-      const auto& cap = eng->captured(s);
-      for (; seen[s] < cap.size(); ++seen[s]) {
-        auto key = readOutputKey(t.res.keys, cap[seen[s]]);
-        if (!key.ok()) return true;   // a finding: `collect` answers it
-        if ((*key)[static_cast<std::size_t>(t.etIdx)].i64 >= bEnd) return true;
-      }
-      return false;
-    };
+    // Monday's first trade. So while no row at or after bEnd + span has
+    // reached the engine (the row that hands every region bucket on), the
+    // replay reads on, in reads that double from one bucket, until one does
+    // or the run's ingested data ends. A bucket's answer then never depends
+    // on how far past it the request reaches, and the quiet buckets after it
+    // are settled (empty), not no data. Event time only, from L1's own rows
+    // and coverage: no wall clock.
+    const std::int64_t handOn = satAdd(bEnd, span);
     for (std::int64_t step = g; readTo < run.toNs;) {
-      if (std::all_of(warm.begin(), warm.end(), handedOn)) break;
+      const auto last = eng->lastRowTs();
+      if (last && *last >= handOn) break;
       const std::int64_t next = std::min(run.toNs, satAdd(readTo, step));
-      const std::uint64_t before = eng->rows();
       st = eng->replay(l1, t0.symbol, t0.kind, readTo, next);
       if (st.IsCancelled() && cancelled(cancel)) return st;
       if (!st.ok()) return failAll(members(warm), st);
       readTo = next;
-      step   = eng->rows() != before ? g : satAdd(step, step);
+      step   = satAdd(step, step);
     }
     // A tree with a cold region bucket widens alone, from one whole ingested
     // window earlier, as it would evaluated on its own; when the run's start
