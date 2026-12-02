@@ -418,38 +418,122 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
       const Interval run = *runIt;
 
       std::int64_t start = seg.selection.range.fromNs;
-      std::unique_ptr<Engine> eng;
-      std::int64_t at = start;
-      std::optional<std::int64_t> warmFrom;
       std::vector<std::string> unreported;
       bool unfillable = false;
 
+      // One attempt per replay start. Each attempt is a fresh engine from
+      // `start`: the ledger at the region's lower edge first (it covers a
+      // bucket that is SILENT because a node upstream was cold, which no
+      // output can mark), then the region itself, where every output carries
+      // its warm/cold bit (ENC-1839, M4). While the ledger is unsatisfied, or
+      // any region bucket holds a cold output, the start moves back by one
+      // whole ingested window and the attempt is redone. When the data runs
+      // out, what is still cold is no data (D-p, Nick 18:59Z).
       for (;;) {
-        eng.reset();   // one engine per process: release before building the next
+        std::unique_ptr<Engine> eng;
         ARROW_ASSIGN_OR_RAISE(eng, Engine::make(opts));
         ++res.stats.engines;
         ARROW_RETURN_NOT_OK(eng->build(tree));
         ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, start, b0));
-        at = std::max(start, b0);
+        std::int64_t at = std::max(start, b0);
+        std::optional<std::int64_t> warmFrom;
+        const std::int64_t wider = widenOneWindow(start, run, c.survivingWindows);
         const auto w = eng->warmth(fa.warmup.count, &unreported);
         if (w == Engine::Warmth::Unreported) { unfillable = true; break; }
-        if (w == Engine::Warmth::Warm) { warmFrom = b0; break; }
-        const std::int64_t wider = widenOneWindow(start, run, c.survivingWindows);
-        if (wider < start) {
+        if (w == Engine::Warmth::Warm) {
+          warmFrom = b0;
+        } else if (wider < start) {
+          ++res.stats.widenings;
+          res.stats.rows += eng->rows();
+          start = wider;
+          continue;
+        } else {
+          // The data ran out before the ledger was satisfied: a bucket at a
+          // time, and every bucket before the first warm boundary is no data.
+          for (std::int64_t b = b0; b < bEnd; b += g) {
+            ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, b, b + g));
+            at = b + g;
+            const auto wb = eng->warmth(fa.warmup.count, &unreported);
+            if (wb == Engine::Warmth::Unreported) { unfillable = true; break; }
+            if (wb == Engine::Warmth::Warm) { warmFrom = b + g; break; }
+          }
+          if (unfillable) break;
+        }
+
+        if (!warmFrom || *warmFrom >= bEnd) {
+          res.stats.rows += eng->rows();
+          break;
+        }
+
+        // A window hands a bucket on when a later value arrives, and a
+        // bucket's value can travel through every window of the tree before
+        // it reaches the output. So the replay goes on past the last bucket
+        // by the tree's summed window span (D-p's own depth) and one bucket
+        // more, inside the run, in one read.
+        const std::int64_t tailEnd = std::min(run.toNs, satAdd(satAdd(bEnd, span), g));
+        ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, at, std::max(bEnd, tailEnd)));
+
+        // ---- cold region buckets (ENC-1839's bit) ---------------------------
+        // A region bucket holding ANY cold output is cold, whatever its other
+        // keys: a cold value's other keys may differ from live's as well.
+        std::set<std::int64_t> cold;
+        std::optional<std::int64_t> maxKey;
+        std::vector<std::pair<std::vector<OutputKeyScalar>, const StreamValue*>> keyed;
+        keyed.reserve(eng->captured().size());
+        for (const StreamValue& sv : eng->captured()) {
+          ARROW_ASSIGN_OR_RAISE(auto key, readOutputKey(res.keys, sv));
+          const std::int64_t v = key[static_cast<std::size_t>(etIdx)].i64;
+          maxKey = maxKey ? std::max(*maxKey, v) : v;
+          if (v < *warmFrom || v >= bEnd) continue;          // not computed here
+          if (!regionKeepsBucket(v, g, lo, hi)) continue;    // outside the region
+          if (!sv.warm) cold.insert(floorTo(v, g));
+          keyed.emplace_back(std::move(key), &sv);
+        }
+        if (!cold.empty() && wider < start) {
           ++res.stats.widenings;
           res.stats.rows += eng->rows();
           start = wider;
           continue;
         }
-        // The data ran out before the tree warmed: a bucket at a time, and
-        // every bucket before the first warm boundary is no data (D-p).
-        for (std::int64_t b = b0; b < bEnd; b += g) {
-          ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, b, b + g));
-          at = b + g;
-          const auto wb = eng->warmth(fa.warmup.count, &unreported);
-          if (wb == Engine::Warmth::Unreported) { unfillable = true; break; }
-          if (wb == Engine::Warmth::Warm) { warmFrom = b + g; break; }
+
+        // ---- the filter ----------------------------------------------------
+        // Only warm outputs are records, and a cold bucket returns none of its
+        // outputs: it is answered as no data below, never as a partial bucket.
+        for (auto& [key, sv] : keyed) {
+          const std::int64_t v = key[static_cast<std::size_t>(etIdx)].i64;
+          if (cold.count(floorTo(v, g)) != 0) continue;
+          const bool inOthers =
+              std::all_of(keyFilters.begin(), keyFilters.end(), [&](const KeyFilter& f) {
+                return regionKeepsKey(res.keys[f.idx], key[f.idx], f.lo, f.hi);
+              });
+          if (!inOthers) continue;   // outside another key's range
+          res.records.push_back(RegionRecord{std::move(key), *sv});
         }
+        // SETTLED: a bucket is computed when every input it depends on was
+        // ingested (treaty RegionEnd.not_ingested), and the value that hands
+        // it on is one of them. A bucket [b, b + g) is settled when the
+        // stream has emitted at or after it (its key, or a later one), or
+        // when a ROW at or after b + g + span reached the engine (every
+        // window's hand-on has had its later value; a replayed range with no
+        // rows hands nothing on, so the range alone settles nothing). Past
+        // both, at the end of the data in a run, a bucket that emitted
+        // nothing may only not have been handed on: no data, not empty.
+        std::int64_t settledEnd = *warmFrom;
+        if (maxKey) settledEnd = std::max(settledEnd, *maxKey + g);
+        if (auto last = eng->lastRowTs()) {
+          settledEnd = std::max(settledEnd, floorTo(satSub(*last, span), g));
+        }
+        settledEnd = std::min(settledEnd, bEnd);
+        // Computed: [warmFrom, settledEnd) minus the cold buckets, which are
+        // no data (the data ran out before they warmed).
+        std::int64_t from = *warmFrom;
+        for (const std::int64_t b : cold) {
+          if (b >= settledEnd) break;
+          if (b > from) computed.push_back(Interval{from, b});
+          from = std::max(from, b + g);
+        }
+        if (settledEnd > from) computed.push_back(Interval{from, settledEnd});
+        res.stats.rows += eng->rows();
         break;
       }
       if (unfillable) {
