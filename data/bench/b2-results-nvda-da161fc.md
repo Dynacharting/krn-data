@@ -25,7 +25,7 @@ This file re-measures the same grid at krn `master` `da161fc`, which is past ENC
 - **Where the time goes:** the engine's per-field history.
   - For each record, each listened field copies a history of up to 1000 values, and
     every subscribed builtin then reduces over all 1000.
-  - Cutting `taHistoryMax` from 1000 to 1 takes trades step 3 from about 83k to 147k
+  - Cutting `taHistoryMax` from 1000 to 1 takes trades step 3 from about 87k to 147k
     rows/s (default graph), and from 18.5k to 100k (wide graph).
   - Even at 1 value, B1 is still about 94× faster, so the rest of the gap is the
     per-record dispatch, the DAG and the delivery itself (§5).
@@ -204,7 +204,7 @@ section uses two instruments instead: an ablation and a gdb stack sampler.
 iterations after 1 warm-up, each row under the same lock and load gate
 (`abl.sh`, `ablation/`). Changing the history changes the values, so these rows are
 checked against their own first iteration, not against step 1 at the default history;
-they are diagnostics, never timing-table rows.
+they are diagnostics, never timing-table rows. Run alone, step 3 at 1000 is 86.8k, about 4% above the full grid's 10-29 row (83.6k), where steps 1, 2 and 5 run between its iterations. Several rows started with a 15-minute load of 6.5–7.7 left over from other sessions; the 1- and 5-minute values were inside the gate and every p10–p90 is within 1.4%.
 
 | graph | taHistoryMax | step 3 rows/s (p10–p90) | µs/row | vs 1000 | load before → after |
 |---|---:|---:|---:|---:|---|
