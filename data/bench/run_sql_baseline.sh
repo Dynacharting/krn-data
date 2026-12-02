@@ -101,7 +101,7 @@ for p in $pids; do
 done
 
 echo "=== run_sql_baseline.sh (ENC-1751) ==="
-echo "build:     $build ($btype), engine $(sed -n 's/^KRN_DATA_KRN_COMMIT:[A-Z]*=//p' "$build/CMakeCache.txt") (unused by the SQL; recorded)"
+echo "build:     $build ($btype), engine $(git -C "$build/_deps/krn-src" rev-parse HEAD 2>/dev/null) via krn-common $(git -C "$build/_deps/krn_common-src" rev-parse HEAD 2>/dev/null) (unused by the SQL; recorded)"
 echo "server:    $ctr pid $pid, data $data"
 for p in $pids; do
   echo "pinned:    pid $p ($(cat /proc/$p/comm)) Cpus_allowed_list=$(awk '/Cpus_allowed_list/{print $2}' /proc/$p/status), threads $(ls /proc/$p/task | wc -l)"

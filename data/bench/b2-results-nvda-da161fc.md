@@ -401,6 +401,10 @@ cmake -B build-old -DCMAKE_BUILD_TYPE=Release -DKRN_DATA_BUILD_BENCHMARKS=ON \
   -DKRN_DATA_KRN_COMMIT=75a5616d7574961a88bdb8496118b0756343aaf3
 ```
 
+*Since ENC-1770 krn-data takes krn only through krn-common's pin, and that override alone
+fails the configure (no krn-common commit pins 75a5616). Reproduce the old-pin tree with
+`-DFETCHCONTENT_SOURCE_DIR_KRN=<a krn checkout at 75a5616>` instead.*
+
 **A timing row** (`row.sh <old|new> <schema> <day> <graph> <hw|1> <iters> <out>`): the
 gate above, then
 

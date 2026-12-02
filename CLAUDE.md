@@ -1,7 +1,7 @@
 # krn-data
 
 The L1 data layer, Arrow and the historical provider adapters, built against the
-engine (`Dynacharting/krn`) at a pinned commit. Design:
+engine (`Dynacharting/krn`) at the commit `Dynacharting/krn-common`'s pin names. Design:
 `encultured-workspace/specs/2026-10-15-gma-engine-purity/SPEC.md` (D2, D5, D9, D17),
 and krn's `specs/2026-10-14-krn-data-layer/SPEC.md` (D1: ClickHouse selects, the
 engine computes, one implementation of every operator; D14: two deployment profiles).
@@ -65,31 +65,47 @@ add a `KRN_BUILD_*` option here, and never reuse the engine data layer's
 
 ## The engine pin
 
-`CMakeLists.txt` sets `KRN_DATA_KRN_COMMIT` (a full 40-character SHA of krn `master`;
-krn has no tags) and `KRN_DATA_KRN_TARGETS`, the targets the engine defines in consumed
-mode at that commit. `cmake/KrnEngine.cmake` fetches it and fails the configure unless:
+krn-data takes krn **only through krn-common's pin** (chart fill SPEC
+`specs/2026-12-01-chart-fill/SPEC.md` D-w, ENC-1770). The edge is krn-data → krn-common →
+krn, never the reverse; krn-data needs krn-common's market plugin (`krn_connector_market`,
+D-e) and fetches nothing from krn itself.
 
-- the fetched tree's `HEAD` equals the pin (printed as `krn-data: engine pinned at …`);
+`CMakeLists.txt` sets `KRN_DATA_KRN_COMMON_COMMIT` (a full 40-character SHA of krn-common
+`main`, the one thing fetched), `KRN_DATA_KRN_COMMIT` (the krn SHA this repo is written
+against — asserted, never fetched) and `KRN_DATA_KRN_TARGETS`, the targets the engine
+defines in consumed mode at that commit. `cmake/KrnEngine.cmake` fetches krn-common (tests
+and benchmarks off; `krn_server` and `krn_connector_market` excluded from `all`, so the
+plugin is built only by what links it), which fetches krn at its own
+`KRN_COMMON_KRN_COMMIT`, and fails the configure unless:
+
+- the fetched krn-common's `HEAD` equals `KRN_DATA_KRN_COMMON_COMMIT`;
+- **one engine SHA:** `KRN_DATA_KRN_COMMIT` equals krn-common's `KRN_COMMON_KRN_COMMIT`
+  (a mismatch names both SHAs) and the fetched engine's `HEAD` (printed as
+  `krn-data: engine pinned at <sha> (through krn-common <sha>; …)`);
+- krn-common defines `krn_connector_market`;
 - the engine's directories define exactly `KRN_DATA_KRN_TARGETS`, and in particular no
   `krn_data`, `krn_data_tests`, `krn_tests`, `krn_server` or `krn_connector_market`;
 - every engine library `SOURCE` sits under the fetched tree (the capture check).
 
-A bump is one diff: the new SHA, plus `KRN_DATA_KRN_TARGETS` if the engine's consumed-mode
-targets changed at it.
+Engine upgrades go to krn-common first. The krn-data bump is then one diff: the new
+`KRN_DATA_KRN_COMMON_COMMIT` and the `KRN_DATA_KRN_COMMIT` it pins, plus
+`KRN_DATA_KRN_TARGETS` if the engine's consumed-mode targets changed.
 
-`-DKRN_DATA_KRN_COMMIT=<sha>` and `-DKRN_DATA_KRN_REPOSITORY=<url>` override the pin for one
-build tree (ENC-1633), and every check above still applies to the override. The value is
-cached in that tree, so it sticks until `-U KRN_DATA_KRN_COMMIT`; every configure prints a
-warning naming the override and the repository's pin.
+`-DKRN_DATA_KRN_COMMON_COMMIT=<sha>`, `-DKRN_DATA_KRN_COMMON_REPOSITORY=<url>` and
+`-DKRN_DATA_KRN_COMMIT=<sha>` override the pins for one build tree (ENC-1633), and every
+check above still applies — so measuring another engine commit means a krn-common commit
+that pins it (with the matching `KRN_DATA_KRN_COMMIT`), or the source-dir override below.
+The value is cached in that tree, so it sticks until `-U <name>`; every configure prints a
+warning naming the override and the repository's pin. `KRN_DATA_KRN_REPOSITORY` no longer
+exists, and a build tree that still carries it fails the configure.
 
-krn-data does not depend on `krn-common` (SPEC D9, amended). If it ever does, the edge
-runs krn-data → krn-common, never the reverse.
+## Override: unmerged engine or krn-common work
 
-## Override: unmerged engine work
-
-`-DFETCHCONTENT_SOURCE_DIR_KRN=<krn checkout>` builds against that tree; nothing is written
-into it. The configure prints a warning naming its `HEAD` and whether it is clean or has
-uncommitted changes, because the pin is then not what is compiled.
+`-DFETCHCONTENT_SOURCE_DIR_KRN=<krn checkout>` and
+`-DFETCHCONTENT_SOURCE_DIR_KRN_COMMON=<krn-common checkout>` build against those trees;
+nothing is written into them. The configure prints a warning naming each one's `HEAD` and
+whether it is clean or has uncommitted changes, because the pin is then not what is
+compiled. The SHA agreement between `KRN_DATA_KRN_COMMIT` and krn-common's pin still holds.
 
 ## FETCHCONTENT_BASE_DIR
 
