@@ -36,6 +36,7 @@
 #include "krn/data/FillProcess.hpp"
 #include "krn/data/FillServer.hpp"
 #include "krn/data/RegionEvaluator.hpp"
+#include "krn/data/Verdict.hpp"
 
 using namespace krn;
 using namespace krn::data;
@@ -135,6 +136,11 @@ public:
   arrow::Result<std::unique_ptr<IBlockStream>> select(const Selection& sel) const override {
     for (const auto& s : sel.symbols) note(s);
     if (failSelect) return arrow::Status::IOError("the store went away (test)");
+    if (failInvalid) {
+      // What ClickHouseL1Store answers when a re-ingest races the read: an
+      // Invalid finding, which is retryable, never the request's fault.
+      return asFinding(arrow::Status::Invalid("L1 changed while it was being read (test)"));
+    }
     return inner_.select(sel);
   }
 
@@ -160,6 +166,7 @@ public:
   }
 
   bool failSelect = false;
+  bool failInvalid = false;
 
 private:
   void note(std::string_view s) const {
@@ -190,6 +197,9 @@ protected:
     opts.chunkRecords = 7;
   }
   void TearDown() override {
+    // A failed assertion must not leave the worker held in the gate, or
+    // stop() would wait for it forever.
+    if (logged_) logged_->release();
     if (server_) server_->stop();
   }
 
@@ -348,6 +358,10 @@ TEST_F(FillServerTest, TwoConcurrentRequestsAreServedInSequence) {
   }
   ASSERT_EQ(srv.pending(), 3u) << "A in flight, B and G queued behind it";
   gone.close();
+  for (int i = 0; srv.connections() > 2 && i < 5000; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_EQ(srv.connections(), 2u) << "the server saw G's connection close";
   logged_->release();
 
   const auto fa = readAnswer(a);
@@ -371,10 +385,8 @@ TEST_F(FillServerTest, TwoConcurrentRequestsAreServedInSequence) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   EXPECT_EQ(srv.pending(), 0u);
-  // G was skipped only if its close landed first; either way A and B were
-  // answered whole. served() counts evaluations, G's included when it ran.
-  EXPECT_GE(srv.served(), 2u);
-  EXPECT_LE(srv.served(), 3u);
+  // G's connection closed before its turn, so it was skipped, never evaluated.
+  EXPECT_EQ(srv.served(), 2u);
 
   // Both answers equal a direct evaluation (lossless under a queue).
   EXPECT_EQ(fa, direct(reqA));
@@ -491,6 +503,19 @@ TEST_F(FillServerTest, AMalformedRequestIsRegionErrorRejectedAndAttributed) {
   // The connection survives every rejection.
   c.send(request("ok", "FILL", tree, timeRange(at(3), at(4) - 1)));
   EXPECT_EQ(parse(readAnswer(c).back())["type"].GetString(), std::string("region-end"));
+}
+
+TEST_F(FillServerTest, AStoreInvalidIsFailedNotRejected) {
+  // Only the request's own fault is REJECTED (do not ask again); a store
+  // status is FAILED whatever its code, so the region may be asked again.
+  store({{0, 30}});
+  logged_->failInvalid = true;
+  auto& srv = serve();
+  Client c(srv.port());
+  c.send(request("v", "FILL", treeMax(), timeRange(at(3), at(9))));
+  const auto frames = readAnswer(c);
+  EXPECT_EQ(errorCode(frames), "REGION_ERROR_CODE_FAILED");
+  EXPECT_NE(frames[0].find("L1 changed"), std::string::npos) << frames[0];
 }
 
 TEST_F(FillServerTest, AStoreFailureIsRegionErrorFailed) {
