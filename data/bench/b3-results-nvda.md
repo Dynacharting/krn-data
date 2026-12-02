@@ -6,6 +6,39 @@ client to the last `region-end`. It reports p50 and p99, cold and warm. The gate
 D-y: a large region fills in **seconds, not minutes**. The bench treats a p99 of 60 s
 or more as minutes.
 
+## Update, ENC-1897: one replay per view
+
+`krn_fill` now evaluates a view's trees in one replay (see `FillServer.hpp`, ONE
+REPLAY PER VIEW). The ohlc-1m and line-1m cells were re-run on 2026-12-02 through
+`run_b3.sh`, holding the shared bench lock, with the load gate checked at each cell's
+start and the D13 caps read back. The new build was krn-data `a800cea`, and the
+"before" build was the same tree with the six evaluator, server and replay sources
+taken from `origin/main` (`6e2ba62`). The engine pins are unchanged.
+
+| cell | build | warm runs | warm p50 | warm p99 | frames | bytes | frame hash |
+|---|---|---|---|---|---|---|---|
+| ohlc-1m (4 trees) | ENC-1897 | 5 | **22.9 s** | 31.1 s † | 12 | 523099 | `b041bb2b2a2a40fa` |
+| line-1m (1 tree) | ENC-1897 | 5 | 26.0 s † | 30.5 s † | 3 | 130790 | `b9114c2b5de29fe5` |
+| ohlc-1m (4 trees) | before | 1 | 115.8 s † | — | 12 | 523099 | `b041bb2b2a2a40fa` |
+
+- **A four-tree view now takes the time of one tree.** ohlc-1m's p50 (22.9 s) is at or
+  below line-1m's (26.0 s). The table above measured 87.5 s for it, which is four
+  replays in turn.
+- **The replies are byte-identical** to the per-tree path. The FNV-1a hash over every
+  frame of the four replies, in order, is the same for the new and the before builds,
+  and the same on every run.
+- **Cold runs were not timed.** The bench's cold check refused every cell, because
+  74 404 of 1 395 829 pages were still resident after eviction; the tables have grown
+  ~60× since the table above was measured. The table above found cold equal to warm
+  within noise, so only warm runs are reported here.
+- † **Contamination.** The 1-minute load was under 2.5 when each cell started and then
+  rose during the runs: it read 4.14 after ohlc-1m, 8.92 after line-1m and 14.02
+  after the before run. Clean runs are about 22.5 s for both cells. The before run's
+  first records arrived at 21.8 s, one tree, as expected.
+
+What is left of the gap is the per-trade TA recompute (ENC-1896) and the 1-hour period
+cap (ENC-1898).
+
 ## Verdict: FAIL
 
 **D-y fails for every cell that runs.** The smallest view tested, a 1m OHLC over one

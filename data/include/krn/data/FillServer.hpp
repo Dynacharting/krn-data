@@ -64,6 +64,41 @@
 // a single worker thread evaluates them in arrival order; the rest wait. A
 // request whose connection has closed is skipped when its turn comes.
 //
+// ONE REPLAY PER VIEW (ENC-1897; manager ruling "late join"). A view sends
+// its trees as separate requests, back to back (an OHLC chart is four), and
+// each would replay the same rows. Two requests are COMPATIBLE when they name
+// the same symbol and the same ranges. The worker evaluates them together in
+// one `evaluateRegions` call, which shares the replay:
+//
+//   * BATCHED. When the worker takes a request, it also takes every
+//     compatible request directly behind it in the queue (a contiguous run
+//     from the head, so the FIFO order is kept).
+//   * LATE JOIN. A compatible request that arrives while a batch is being
+//     evaluated, with nothing queued (so nothing it would overtake), joins
+//     the batch: the evaluation is cancelled at the next venue message of its
+//     replay (ReplaySource::setCancel) and restarts with the newcomer. The
+//     work thrown away is what was done since the previous request of the
+//     view arrived. No clock is read: the trigger is the arrival itself.
+//   * THE BOUND, N = `maxRestarts` (default 4). After N restarts the batch
+//     is closed: it runs to the end, and a compatible newcomer waits in the
+//     queue for the next one. So a steady trickle can delay a batch by at
+//     most N partial evaluations, never starve it. Why 4: one OHLC view needs
+//     3 (its second, third and fourth trees), so 4 covers a candle view plus
+//     one overlay tree arriving one by one, while the first requester waits
+//     at most 4 discarded partial replays before its own complete one.
+//   * A KNOWN COST. Compatibility is judged on the wire (symbol, ranges),
+//     before the tree is analysed; the evaluator shares a replay only when
+//     the warm-up span and grid also match. A joiner that turns out not to
+//     share (an overlay with a longer warm-up) still restarts the batch, and
+//     is then evaluated after it in the same call: the restart's partial work
+//     is lost, within the bound above.
+//   * A throw inside the evaluator fails only the requests it was evaluating
+//     (one request in step 1-3, a replay group in the rest), never the batch.
+//
+// Replies go out in the batch's order, which is arrival order, each exactly
+// what the request alone would get (`evaluateRegions` is byte-identical per
+// request), so batching changes when a reply is sent and nothing in it.
+//
 // NO WALL CLOCK. Nothing here reads a clock; the evaluator is data-driven.
 //
 
@@ -125,6 +160,9 @@ struct FillServerOptions {
   std::string            bind = "127.0.0.1";   // D-l: trust is a private address
   std::uint16_t          port = 0;             // 0 = the OS picks; see port()
   std::size_t            chunkRecords = 1000;  // records per region-records frame
+  // Late-join restarts per batch (ONE REPLAY PER VIEW above). 0 turns late
+  // join off; queued compatible requests are still batched.
+  unsigned               maxRestarts = 4;
   RegionEvaluatorOptions evaluator{};
 };
 
@@ -155,6 +193,10 @@ public:
   // Evaluations finished (answered with a reply or an error), since start.
   // A queued request whose connection closed before its turn is not one.
   std::uint64_t served() const;
+  // Batches evaluated to the end (one `evaluateRegions` call each that was
+  // not cancelled), and late-join restarts, since start.
+  std::uint64_t evaluations() const;
+  std::uint64_t restarts() const;
 
   struct Impl;
 
