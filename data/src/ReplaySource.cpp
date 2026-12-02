@@ -197,7 +197,7 @@ arrow::Status mergeRows(std::vector<Cursor<Rec>>& cursors, RecordKind kind,
       ++best->at;
       ARROW_RETURN_NOT_OK(advance(*best, kind, symbols, venues, st.batches));
     }
-    if (false && group.size() > 1) { //FALSIFY3
+    if (group.size() > 1) {
       std::sort(group.begin(), group.end(),
                 [](const Rec& a, const Rec& b) { return contentKey(a) < contentKey(b); });
     }
@@ -288,7 +288,7 @@ ReplaySource::ReplaySource(Options opts) : cfg_(std::move(opts.engine)) {
     // keys parked while `engine` was loaded reach the plugins' namespaces
     // (`market.source.*`, `flow.*`) only now, so replay runs the plugin on
     // the same settings live does. Then warn about what nobody claimed.
-    //FALSIFY4 cfg_.dispatchPendingKeys();
+    cfg_.dispatchPendingKeys();
     cfg_.reportUnclaimedKeys();
 
     applier_ = std::make_unique<feed::IngressApplier>(dispatcher_.get(), market_->orderBooks(),

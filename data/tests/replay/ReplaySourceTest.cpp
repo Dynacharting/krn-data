@@ -237,6 +237,41 @@ TEST(ReplaySource, TheMsftSampleBookEventsReplayedTwiceIsByteIdentical) {
   }
 }
 
+// Order-sensitive ties: several `trades` rows of one (ts_event, provider_seq)
+// tick `lastPrice` in the order they reach the adapter. Whatever order the
+// store returns them in, the engine sees one order.
+TEST(ReplaySource, TiedRowsReachTheEngineInOneOrderWhateverTheStoreReturns) {
+  std::vector<std::vector<double>> seen;
+  for (std::uint32_t seed : {0u, 1u, 2u, 3u, 4u, 5u}) {
+    SymbolTable syms, venues;
+    MemL1Store l1(syms, venues);
+    l1.shuffleTiesSeed = seed;
+    std::vector<TickRecord> v;
+    for (int i = 0; i < 6; ++i) {   // six prints in one message
+      v.push_back(trade(syms, venues, "AAA", 1000, 77, (100 + i) * 1'000'000'000LL,
+                        static_cast<std::uint64_t>(10 + i)));
+    }
+    v.push_back(trade(syms, venues, "AAA", 2000, 78, 200'000'000'000LL, 1));
+    l1.addTrades(v);
+    ReplaySource src(ReplaySource::Options{});
+    struct Prices final : INode {
+      std::vector<double> px;
+      void onValue(const StreamValue& sv) override { px.push_back(std::get<double>(sv.value)); }
+      void shutdown() noexcept override {}
+    };
+    auto p = std::make_shared<Prices>();
+    src.dispatcher().registerListener("AAA", "lastPrice", p);
+    auto st = src.replay(l1, Selection{{"AAA"}, TimeRange{0, 10'000}, RecordKind::Trade, {}});
+    ASSERT_TRUE(st.ok()) << st.status().ToString();
+    ASSERT_EQ(p->px.size(), 7u);
+    EXPECT_EQ(p->px.back(), 200.0) << "the later message still comes last";
+    seen.push_back(p->px);
+  }
+  for (std::size_t i = 1; i < seen.size(); ++i) {
+    EXPECT_EQ(seen[i], seen[0]) << "store tie order " << i << " changed the engine's order";
+  }
+}
+
 // The gate discriminates: one row of one message changed by one price unit
 // (1e-9) changes the captured bytes. Without this, "identical" could mean
 // "insensitive".
