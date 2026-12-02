@@ -614,7 +614,12 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     }
   };
   auto again = [&](const std::vector<std::size_t>& slots, std::int64_t from) {
-    for (std::size_t s : slots) eng->drop(s);
+    for (std::size_t s : slots) {
+      eng->drop(s);
+      // From the same start, alone it would have stayed in its own engine:
+      // this one is not its attempt (stats only, never on the wire).
+      if (from == start) --grp.members[s]->res.stats.engines;
+    }
     work.push_back(Group{members(slots), from});
   };
 
@@ -759,7 +764,17 @@ arrow::Result<std::vector<arrow::Result<RegionResult>>> evaluateRegions(
     const RegionEvaluatorOptions& opts, const std::atomic<bool>* cancel) {
   std::vector<Tree> trees(reqs.size());
   for (std::size_t i = 0; i < reqs.size(); ++i) {
-    ARROW_RETURN_NOT_OK(prepare(l1, reqs[i], opts, cancel, trees[i]));
+    // A throw is that request's failure alone, as it was when each request
+    // was evaluated on its own.
+    arrow::Status st;
+    try {
+      st = prepare(l1, reqs[i], opts, cancel, trees[i]);
+    } catch (const std::exception& e) {
+      trees[i].fail(arrow::Status::UnknownError("the evaluator threw: ", e.what()));
+    } catch (...) {
+      trees[i].fail(arrow::Status::UnknownError("the evaluator threw"));
+    }
+    ARROW_RETURN_NOT_OK(st);
   }
 
   // Cohorts: requests that replay the same rows, in request order.
@@ -792,7 +807,19 @@ arrow::Result<std::vector<arrow::Result<RegionResult>>> evaluateRegions(
       while (!work.empty()) {
         Group grp = std::move(work.front());
         work.pop_front();
-        ARROW_RETURN_NOT_OK(runGroup(l1, opts, cancel, s, std::move(grp), work));
+        std::erase_if(grp.members, [](const Tree* t) { return t->done; });
+        if (grp.members.empty()) continue;
+        // A throw fails the trees of that group only (they shared the call).
+        const std::vector<Tree*> members = grp.members;
+        arrow::Status st;
+        try {
+          st = runGroup(l1, opts, cancel, s, std::move(grp), work);
+        } catch (const std::exception& e) {
+          for (Tree* t : members) t->fail(arrow::Status::UnknownError("the evaluator threw: ", e.what()));
+        } catch (...) {
+          for (Tree* t : members) t->fail(arrow::Status::UnknownError("the evaluator threw"));
+        }
+        ARROW_RETURN_NOT_OK(st);
       }
     }
   }

@@ -86,6 +86,14 @@
 //     3 (its second, third and fourth trees), so 4 covers a candle view plus
 //     one overlay tree arriving one by one, while the first requester waits
 //     at most 4 discarded partial replays before its own complete one.
+//   * A KNOWN COST. Compatibility is judged on the wire (symbol, ranges),
+//     before the tree is analysed; the evaluator shares a replay only when
+//     the warm-up span and grid also match. A joiner that turns out not to
+//     share (an overlay with a longer warm-up) still restarts the batch, and
+//     is then evaluated after it in the same call: the restart's partial work
+//     is lost, within the bound above.
+//   * A throw inside the evaluator fails only the requests it was evaluating
+//     (one request in step 1-3, a replay group in the rest), never the batch.
 //
 // Replies go out in the batch's order, which is arrival order, each exactly
 // what the request alone would get (`evaluateRegions` is byte-identical per

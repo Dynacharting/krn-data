@@ -114,12 +114,25 @@ protected:
   // Each request alone, then all of them in one batch: equal on the wire.
   void expectBatchEqualsAlone(const std::vector<RegionRequest>& reqs) {
     std::vector<std::vector<std::string>> alone;
-    for (const auto& r : reqs) alone.push_back(wire(evaluateRegion(*l1_, r, opts)));
+    std::vector<RegionResult::Stats> aloneStats;
+    for (const auto& r : reqs) {
+      auto one = evaluateRegion(*l1_, r, opts);
+      alone.push_back(wire(one));
+      aloneStats.push_back(one.ok() ? one->stats : RegionResult::Stats{});
+    }
     auto batch = evaluateRegions(*l1_, reqs, opts);
     ASSERT_TRUE(batch.ok()) << batch.status().ToString();
     ASSERT_EQ(batch->size(), reqs.size());
     for (std::size_t i = 0; i < reqs.size(); ++i) {
       EXPECT_EQ(wire((*batch)[i]), alone[i]) << "request " << i;
+      // The same replay calls as alone: the same rows, engines and widenings
+      // attributed to it (an unfillable answer resets its stats either way).
+      if ((*batch)[i].ok()) {
+        const auto& s = (*batch)[i]->stats;
+        EXPECT_EQ(s.rows, aloneStats[i].rows) << "request " << i;
+        EXPECT_EQ(s.engines, aloneStats[i].engines) << "request " << i;
+        EXPECT_EQ(s.widenings, aloneStats[i].widenings) << "request " << i;
+      }
     }
   }
 
@@ -195,6 +208,26 @@ TEST_F(RegionBatchTest, SplitWarmupVerdictsStayByteIdentical) {
   EXPECT_EQ((*batch)[5]->notIngested[0], (EventTimeRange{at(25), at(29) - 1}));
   ASSERT_EQ((*batch)[6]->notIngested.size(), 1u);
   EXPECT_EQ((*batch)[6]->notIngested[0], (EventTimeRange{at(25), at(34) - 1}));
+  expectBatchEqualsAlone(reqs);
+}
+
+TEST_F(RegionBatchTest, ARawFieldAndAComputedFieldShareAnEngineByteIdentically) {
+  // lastPrice is delivered raw; macd_line is written by the market plugin's
+  // tick computer, which needs 300 records: the second widens, the first
+  // does not, and both read one plugin.
+  store({{0, 10}, {10, 20}, {20, 30}});
+  opts.engine.taHistoryMax = 300;
+  const auto range = std::vector<RegionKeyRange>{timeRange(at(25), at(27) - 1)};
+  auto reqs = requests({
+      {R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})", range},
+      {R"({"streamKey":"FILL","field":"macd_line","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})", range},
+      {R"({"streamKey":"FILL","field":"macd_line","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"min"}]})", range},
+  });
+  auto batch = evaluateRegions(*l1_, reqs, opts);
+  ASSERT_TRUE(batch.ok()) << batch.status().ToString();
+  for (const auto& r : *batch) ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_EQ((*batch)[1]->stats.widenings, 1u);
+  EXPECT_EQ((*batch)[1]->records.size(), 2u);
   expectBatchEqualsAlone(reqs);
 }
 

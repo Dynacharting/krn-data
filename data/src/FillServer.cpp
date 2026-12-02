@@ -613,9 +613,16 @@ void FillServer::Impl::workerLoop() {
         // LATE JOIN: start again with the newcomers, at the back, in order.
         ++restartCount;
         ++restarts;
-        for (auto& j : joiners) batch.push_back(std::move(j));
+        // A joiner whose asker has gone is not worth a restart's work. When
+        // stopping, the evaluation in flight still finishes (stop()'s
+        // contract) without the joiners, which stop() drops with the queue.
+        if (!stopping) {
+          for (auto& j : joiners) {
+            if (!gone(j)) batch.push_back(std::move(j));
+          }
+        }
         joiners.clear();
-        if (stopping) batch.clear();   // stop() drops what has not been answered
+        batchSize = batch.size();
         continue;
       }
       // A joiner that arrived after the evaluation ended was not in it: it
