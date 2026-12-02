@@ -309,6 +309,13 @@ new pin, each under the lock. Red means exit 1, a `MISMATCH` line and
 | mbo | 11-05 | 5/5 red | 5/5 red | 10/10 |
 | **all** | | | | **60/60** |
 
+**The harness at its defaults.** After the last change to `krn_b2_bench.cpp`,
+`data/bench/run_b2.sh build` (the MSFT sample, trades and mbo, both graphs) was run under
+the lock. It exits 0: "steps 1-3 and 5 byte-identical under their contracts on trades mbo,
+both graphs; 20 of 20 falsifications red" (`msft-control.txt`). `ctest --test-dir build`
+in the same Release tree passed 3 of 3: `krn_schema_no_compute`, its selftest, and
+`krn_data_tests` (`final-ctest.log`).
+
 ## 8. Commands
 
 **Build.**
