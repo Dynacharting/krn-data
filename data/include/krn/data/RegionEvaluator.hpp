@@ -97,6 +97,7 @@
 
 #include <arrow/result.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -181,6 +182,41 @@ struct RegionEvaluatorOptions {
 // the read) is never a permanent refusal.
 arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionRequest& req,
                                            const RegionEvaluatorOptions& opts);
+
+// SEVERAL REGIONS, SHARED REPLAYS (ENC-1897; chart fill D-y, D-l). A view
+// asks for several trees over one region (an OHLC chart is four), and the
+// replay of the L1 rows is the cost. `evaluateRegions` answers each request
+// exactly as `evaluateRegion` alone would (`out[i]` for `reqs[i]`), but the
+// requests that replay the same rows share one engine:
+//
+//   * A COHORT is the requests whose symbol, table, event-time grid, summed
+//     warm-up span, region and coverage are equal, so their plans are the
+//     same segment for segment. Each segment of a cohort is replayed once,
+//     with every member's tree built on the one engine (its own nodes,
+//     ledger and capture), and filtered per tree.
+//   * Each tree makes EXACTLY the replay calls it would make alone, so its
+//     answer is byte-identical. Where the members' warm-up verdicts differ,
+//     the trees that would go on with this engine do, and the others start
+//     again in a fresh engine, as each would alone: a cold tree that would
+//     widen widens (a fresh engine either way), and one whose data ran out
+//     while another warmed replays the segment again bucket by bucket. A
+//     tree with a cold region bucket after the tail (5a) widens alone the
+//     same way, while the others keep their answers. A
+//     tree that does not build, or turns out unreported, answers alone and
+//     the rest carry on without it.
+//   * Requests in different cohorts are evaluated one cohort after another.
+//
+// CANCELLATION. When `cancel` is set, the evaluation stops at the next venue
+// message of a replay (ReplaySource::setCancel) or the next step, and the
+// whole call answers arrow Cancelled; nothing of it is kept. A store error
+// that happens to be Cancelled while `cancel` is clear is that request's
+// FAILED, never a cancellation. Nothing reads a clock.
+//
+// The outer status is only ever Cancelled; every other outcome, including
+// each request's own error, is in its slot.
+arrow::Result<std::vector<arrow::Result<RegionResult>>> evaluateRegions(
+    const IL1Store& l1, const std::vector<RegionRequest>& reqs,
+    const RegionEvaluatorOptions& opts, const std::atomic<bool>* cancel = nullptr);
 
 class RequestErrorDetail : public arrow::StatusDetail {
 public:

@@ -506,11 +506,14 @@ int main(int argc, char** argv) {
         totals[cache].push_back(r.totalMs);
         if (r.firstRecordsMs >= 0) firsts[cache].push_back(r.firstRecordsMs);
         last = r;
+        // hash: FNV-1a over every frame's text in order, so two krn_fill
+        // builds can be compared byte for byte (ENC-1897).
         std::printf("  %s %d: %.1f ms (first records %.1f ms) records=%llu notIngested=%llu "
-                    "frames=%llu bytes=%llu%s\n",
+                    "frames=%llu bytes=%llu hash=%016llx%s\n",
                     cache.c_str(), i + 1, r.totalMs, r.firstRecordsMs,
                     (unsigned long long)r.records, (unsigned long long)r.notIngested,
-                    (unsigned long long)r.frames, (unsigned long long)r.bytes, resid.c_str());
+                    (unsigned long long)r.frames, (unsigned long long)r.bytes,
+                    (unsigned long long)r.hash, resid.c_str());
         std::fflush(stdout);
         if (csv)
           csv << a.name << "," << cache << "," << (i + 1) << "," << r.totalMs << ","

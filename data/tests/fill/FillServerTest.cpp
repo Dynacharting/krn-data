@@ -160,6 +160,23 @@ public:
     }
     cv_.notify_all();
   }
+  // Holds EVERY call for `symbol` until a grant() (one call each) or
+  // release() (all, for good).
+  void gateEvery(std::string symbol) {
+    std::lock_guard lk(mu_);
+    everySymbol_ = std::move(symbol);
+  }
+  void waitHeldCount(std::size_t n) {
+    std::unique_lock lk(mu_);
+    cv_.wait(lk, [&] { return heldCount_ >= n; });
+  }
+  void grant() {
+    {
+      std::lock_guard lk(mu_);
+      ++tokens_;
+    }
+    cv_.notify_all();
+  }
   std::vector<std::string> log() const {
     std::lock_guard lk(mu_);
     return log_;
@@ -177,6 +194,12 @@ private:
       cv_.notify_all();
       cv_.wait(lk, [&] { return released_; });
     }
+    if (!everySymbol_.empty() && s == everySymbol_) {
+      ++heldCount_;
+      cv_.notify_all();
+      cv_.wait(lk, [&] { return released_ || tokens_ > 0; });
+      if (!released_) --tokens_;
+    }
   }
 
   const IL1Store& inner_;
@@ -186,6 +209,9 @@ private:
   std::string gateSymbol_;
   mutable bool held_ = false;
   bool released_ = false;
+  std::string everySymbol_;
+  mutable std::size_t heldCount_ = 0;
+  mutable std::size_t tokens_ = 0;
 };
 
 class FillServerTest : public ::testing::Test {
@@ -564,4 +590,174 @@ TEST(FillWire, ThePortIsExplicitThenEnvThenBasePlusOffset) {
   ::setenv("STACK_PORT_OFFSET", "-1", 1);
   EXPECT_FALSE(resolveFillPort(std::nullopt, how).ok());
   ::unsetenv("STACK_PORT_OFFSET");
+}
+
+// ---------------------------------------------------------------------------
+// One replay per view (ENC-1897): alone, batched and late join answer alike
+// ---------------------------------------------------------------------------
+
+namespace {
+
+std::string treeFn(const char* fn) {
+  return std::string(R"({"field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":")") +
+         fn + R"("}]})";
+}
+
+// An OHLC view: four requests over one region.
+std::vector<std::string> ohlcView(const std::string& prefix) {
+  std::vector<std::string> v;
+  for (const char* fn : {"first", "max", "min", "last"}) {
+    v.push_back(request(prefix + fn, "FILL", treeFn(fn), timeRange(at(3), at(25) - 1)));
+  }
+  return v;
+}
+
+void waitPending(const FillServer& srv, std::size_t n) {
+  for (int i = 0; srv.pending() != n && i < 5000; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_EQ(srv.pending(), n);
+}
+
+// The reply with the reqId-bearing fields renamed, so replies to the same
+// tree under two ids compare byte for byte.
+std::vector<std::string> renamed(std::vector<std::string> frames, const std::string& from,
+                                 const std::string& to) {
+  for (auto& f : frames) {
+    for (const std::string pre : {"\"reqId\":\"", "\"stream\":\"s-", "\"manifestHash\":\"h-"}) {
+      const std::string a = pre + from + "\"";
+      const std::string b = pre + to + "\"";
+      for (auto p = f.find(a); p != std::string::npos; p = f.find(a, p + b.size())) {
+        f.replace(p, a.size(), b);
+      }
+    }
+  }
+  return frames;
+}
+
+}  // namespace
+
+TEST_F(FillServerTest, AViewAloneBatchedOrJoiningLateIsAnsweredByteIdentically) {
+  store({{0, 30}});
+  auto& srv = serve();
+  const char* fns[] = {"first", "max", "min", "last"};
+
+  // ALONE: each request is sent after the previous answer.
+  Client c(srv.port());
+  const auto alone = ohlcView("a-");
+  std::vector<std::vector<std::string>> aloneFrames;
+  for (const auto& r : alone) {
+    c.send(r);
+    aloneFrames.push_back(readAnswer(c));
+  }
+  EXPECT_EQ(srv.evaluations(), 4u);
+  EXPECT_EQ(srv.restarts(), 0u);
+  for (std::size_t i = 0; i < 4; ++i) EXPECT_EQ(aloneFrames[i], direct(alone[i])) << fns[i];
+  // The four trees answer differently, so a crossed capture would show.
+  EXPECT_NE(renamed(aloneFrames[0], "a-first", "x"), renamed(aloneFrames[3], "a-last", "x"));
+  c.close();
+}
+
+TEST_F(FillServerTest, AViewQueuedBehindAnotherRequestIsOneBatch) {
+  store({{0, 30}}, {"FILL", "FILB"});
+  logged_->gate("FILB");
+  auto& srv = serve();
+  Client other(srv.port());
+  Client c(srv.port());
+  other.send(request("B", "FILB", treeFn("max"), timeRange(at(3), at(25) - 1)));
+  logged_->waitUntilHeld();   // B is in flight, held in the store
+  const auto view = ohlcView("q-");
+  for (const auto& r : view) c.send(r);
+  waitPending(srv, 5);        // B, and the view queued behind it
+  logged_->release();
+
+  readAnswer(other);
+  for (std::size_t i = 0; i < 4; ++i) {
+    const auto got = readAnswer(c);
+    EXPECT_EQ(got, direct(view[i])) << i;
+    // And byte for byte what the same tree gets alone under its own id.
+  }
+  EXPECT_EQ(srv.evaluations(), 2u) << "B, then the whole view in one evaluation";
+  EXPECT_EQ(srv.restarts(), 0u);
+  EXPECT_EQ(srv.served(), 5u);
+}
+
+TEST_F(FillServerTest, AViewArrivingDuringItsFirstTreeJoinsItLate) {
+  store({{0, 30}});
+  logged_->gateEvery("FILL");
+  auto& srv = serve();
+  Client c(srv.port());
+  const auto view = ohlcView("j-");
+  c.send(view[0]);
+  logged_->waitHeldCount(1);   // the first tree is being evaluated
+  for (std::size_t i = 1; i < 4; ++i) c.send(view[i]);
+  waitPending(srv, 4);         // three joiners, none queued
+  logged_->release();
+
+  for (std::size_t i = 0; i < 4; ++i) {
+    const auto got = readAnswer(c);
+    EXPECT_EQ(got, direct(view[i])) << i;
+  }
+  EXPECT_EQ(srv.restarts(), 1u) << "three joiners, folded into one restart";
+  EXPECT_EQ(srv.evaluations(), 1u);
+  EXPECT_EQ(srv.served(), 4u);
+
+  // The same trees alone, under other ids: the same bytes but the ids.
+  const auto alone = ohlcView("k-");
+  const char* fns[] = {"first", "max", "min", "last"};
+  for (std::size_t i = 0; i < 4; ++i) {
+    c.send(alone[i]);
+    const auto got = readAnswer(c);   // before direct(): one engine per process
+    EXPECT_EQ(renamed(got, std::string("k-") + fns[i], std::string("j-") + fns[i]),
+              direct(view[i]))
+        << i;
+  }
+}
+
+TEST_F(FillServerTest, RestartsAreBoundedAndALateComerWaitsForTheNextBatch) {
+  store({{0, 30}});
+  opts.maxRestarts = 1;
+  logged_->gateEvery("FILL");
+  auto& srv = serve();
+  Client c(srv.port());
+  const auto view = ohlcView("b-");
+  std::vector<std::vector<std::string>> want;   // first: one engine per process
+  for (const auto& v : view) want.push_back(direct(v));
+  c.send(view[0]);
+  logged_->waitHeldCount(1);
+  c.send(view[1]);             // joins: restart 1 of 1
+  waitPending(srv, 2);
+  logged_->grant();            // the first evaluation goes on, and is cancelled
+  logged_->waitHeldCount(2);   // the restarted evaluation of [0, 1] is in flight
+  c.send(view[2]);             // the bound is reached: queued, not joined
+  waitPending(srv, 3);
+  logged_->release();
+
+  for (std::size_t i = 0; i < 3; ++i) EXPECT_EQ(readAnswer(c), want[i]) << i;
+  EXPECT_EQ(srv.restarts(), 1u);
+  EXPECT_EQ(srv.evaluations(), 2u) << "[0, 1] to the end, then [2]";
+}
+
+TEST_F(FillServerTest, ALateComerNeverOvertakesAQueuedRequest) {
+  store({{0, 30}}, {"FILL", "FILB"});
+  logged_->gateEvery("FILL");
+  auto& srv = serve();
+  Client c(srv.port());
+  const auto view = ohlcView("o-");
+  const auto want0 = direct(view[0]);   // first: one engine per process
+  const auto want1 = direct(view[1]);
+  c.send(view[0]);
+  logged_->waitHeldCount(1);
+  c.send(request("B", "FILB", treeFn("max"), timeRange(at(3), at(25) - 1)));
+  waitPending(srv, 2);
+  c.send(view[1]);   // compatible with the batch, but B is queued: it waits
+  waitPending(srv, 3);
+  logged_->release();
+
+  EXPECT_EQ(readAnswer(c), want0);
+  const auto b = readAnswer(c);
+  EXPECT_EQ(std::string(parse(b.front())["reqId"].GetString()), "B") << "arrival order kept";
+  EXPECT_EQ(readAnswer(c), want1);
+  EXPECT_EQ(srv.restarts(), 0u);
+  EXPECT_EQ(srv.evaluations(), 3u);
 }

@@ -113,7 +113,11 @@ calls `enterFillProcess()` first, then serves `FillServer` (`FillServer.hpp`, wh
 wire): `region-request {reqId, symbol, tree, ranges}` in, then `region` (keys), `region-records`
 chunks, and `region-end` (treaty `RegionEnd`: count, notIngested). The other answer is
 `region-error` (treaty `RegionError`: UNFILLABLE, REJECTED, FAILED). DATA_GAP is never sent.
-It runs one evaluation at a time on one worker, and the rest wait in a FIFO. Port: `--port`,
+It runs one evaluation at a time on one worker, and the rest wait in a FIFO.
+A view's trees share one replay (ENC-1897): compatible requests (same symbol and ranges)
+queued together are one `evaluateRegions` call, and one that arrives mid-evaluation with
+nothing queued joins it (the replay is cancelled at the next venue message and restarts,
+at most `maxRestarts` = 4 times). Each reply is byte-identical to the request evaluated alone. Port: `--port`,
 else `KRN_FILL_PORT`, else `4001 + STACK_PORT_OFFSET`, on `--bind` (default 127.0.0.1);
 ClickHouse as `resolveNativeConfig`. It prints `krn_fill: listening on <addr>:<port>` when
 ready, and exits 0 on SIGINT/SIGTERM or 2 if it could not run. Tests are in `krn_fill_tests`
