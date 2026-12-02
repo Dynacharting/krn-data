@@ -262,7 +262,7 @@ std::vector<std::string> encodeFillReply(const FillRequest& req, const RegionRes
     writeStr(w, "reqId", req.reqId);
     w.Key("records");
     w.StartArray();
-    for (std::size_t i = at; i + (end == r.records.size() ? 1 : 0) < end; ++i) {
+    for (std::size_t i = at; i < end; ++i) {
       const RegionRecord& rec = r.records[i];
       w.StartObject();
       w.Key("key");
@@ -560,6 +560,7 @@ arrow::Status FillServer::start() {
   m.started = true;
   m.doAccept();
   m.worker = std::thread([&m] { m.workerLoop(); });
+  std::thread([&m] { m.workerLoop(); }).detach();
   m.ioThread = std::thread([&m] { m.ioc.run(); });
   return arrow::Status::OK();
 }
