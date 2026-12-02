@@ -96,6 +96,18 @@ check, against a server with ingested days: `build/data/krn_region --symbol NVDA
 --native 127.0.0.1:<port> [--lo NS --hi NS] [--tree JSON]` evaluates twice and compares. Exit 0
 identical, 1 a finding (differs, unfillable, nothing returned), 2 could not run.
 
+Engine replay parity (ENC-1776, chart fill §2.5, D-o): `krn_replay_parity` (engine only, never
+the market plugin: D-e) runs six engine-builtin trees per symbol (raw, two tumbling windows,
+`BucketTime` over a pull read, event-time `Interval`, a two-input `Aggregate`) over the committed feed-simulator recording
+`data/tests/fixtures/feedsim/nexo-valt-60s.jsonl` twice, live (a pooled Dispatcher, a strand per
+request, JSON ticks through `onTick`) and replay (no pool, `TickRecord`s through `onRecord`), and
+compares each request's Responder capture byte for byte, watermarks included. It decodes the
+recording itself (priced messages → `price`/`size` ticks, event time = the feed's session date +
+`timestamp`), because `ReplaySource` feeds market rows only through the plugin (M13). ctest
+`krn_replay_parity` (exit 0 identical, 1 a finding, 2 could not run) and the WILL_FAIL
+`krn_replay_parity_wallclock`, which stamps live ticks with the wall clock and exits 1 only when
+that mutation applied to every tick and the outputs differ (0, i.e. red, otherwise). No server.
+
 This repo's names are `KRN_DATA_BUILD_*` (options) and `KRN_DATA_KRN_*` (the pin). Never
 add a `KRN_BUILD_*` option here, and never reuse the engine data layer's
 `KRN_DATA_ARROW_*`, `KRN_DATA_DBN_*` or `KRN_DATA_TEST_*` names for anything else.
