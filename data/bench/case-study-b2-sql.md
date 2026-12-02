@@ -5,15 +5,16 @@
 
 ## What was compared
 
-One chart graph over a rolling 1000-trade window (price, mean and stddev of price,
-volume) was computed two ways over the same 155,905 / 176,160 / 959,298 NVDA trades
+One chart graph over a rolling 1000-trade window (price; mean and stddev of price and of
+size; volume) was computed two ways over the same 155,905 / 176,160 / 959,298 NVDA trades
 (2026-10-27 / 10-29 / 11-05): by krn (engine `da161fc`, B2 step 3, one pool thread,
 reading the decoded vendor DBN), and by ClickHouse window-function SQL over the L1 table
 `krn.trades` (ClickHouse 25.3.14.14, memory caps 8 GiB server / 4 GiB per query in force).
-B1 is the transport ceiling: rows arriving in krn's process from L1, no compute. The
-machine is an AMD Ryzen 7 5800XT (8 cores / 16 threads, 62 GB), shared with other
-sessions, every timing run under the shared bench lock and load gate. A "wide" graph
-adds seven more builtins (sum, min, max, median, variance, range, count).
+B1 is the transport ceiling: rows arriving in krn's process from L1, no compute (its own
+run, on another capped ClickHouse instance). The machine is an AMD Ryzen 7 5800XT
+(8 cores / 16 threads, 62 GB), shared with other sessions; every grid row or cell started
+under the shared bench lock and a load gate. A "wide" graph adds seven more builtins
+(sum, min, max, median, variance, range, count).
 
 ## Side by side: the default graph
 
@@ -83,7 +84,7 @@ Rows/s, NVDA trades. B1 is native protocol, warm. krn is step 3 at one pool thre
 **Do the answers agree?** On every day and both graphs, in both SQL variants, raw,
 volume, min, max, range, count, sum and mean of size, and median are **bit-identical to
 krn on every row**. The order-dependent columns differ in the last bits: mean and sum of
-price, and stddev and variance of size, by at most 6e-14 relative in either variant.
+price, and stddev and variance of size, by at most 6.2e-14 relative in either variant.
 stddev and variance of price differ more:
 
 | SQL variant | stddev[price] max rel. deviation from krn | variance[price] |
@@ -92,10 +93,10 @@ stddev and variance of price differ more:
 | one-pass | 1.23e-6 / 3.64e-6 / **1** | 2.47e-6 / 7.29e-6 / **1** |
 
 (One-pass by day, 10-27 / 10-29 / 11-05. The 1, i.e. 100%, is 11-05 row 2: a window of
-three trades at one price, where krn gives 0 and the SQL 2.2e-6.)
+three trades at one price, where krn's stddev is 0 and the one-pass SQL's is 2.2e-6.)
 
-Checked against an exact reference, krn is within 3.5e-14 on stddev and variance of
-price; one-pass SQL is up to 1.6e-4 off on a non-flat window.
+Checked against an exact reference, krn is within 3.5e-14 on stddev of price; one-pass
+SQL is up to 1.6e-4 off on a non-flat window.
 
 ## What it means
 
