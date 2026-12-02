@@ -15,7 +15,8 @@
 // exactly this shape (keywords case-insensitive, identifiers exact):
 //
 //   SELECT col [, col]...                -- bare columns of the table
-//   FROM <db>.<table>                    -- trades | book_events | ingest_windows
+//   FROM <db>.<table>                    -- <db> is the pinned database;
+//                                        -- trades | book_events | ingest_windows
 //   WHERE pred [AND pred]...
 //   [ORDER BY symbol, ts_event, provider_seq]          -- event tables only
 //   [SETTINGS max_block_size = <unsigned integer>]
@@ -46,6 +47,8 @@
 #include <string_view>
 #include <vector>
 
+#include "krn/data/Schema.hpp"   // kL1Database
+
 namespace krn::data {
 
 struct LintViolation {
@@ -56,8 +59,11 @@ struct LintViolation {
 
 class SqlLint {
 public:
-  // Empty result == clean. Never throws.
-  static std::vector<LintViolation> check(std::string_view sql);
+  // Empty result == clean. Never throws. `database` pins the one database a
+  // statement may name (the store's configured one; L1's is kL1Database), so
+  // a `trades` in another database (`system.trades`, a view) is rejected.
+  static std::vector<LintViolation> check(std::string_view sql,
+                                          std::string_view database = kL1Database);
 
   // One line per violation: `<construct> in <where>: <statement>`.
   static std::string describe(const std::vector<LintViolation>& v);

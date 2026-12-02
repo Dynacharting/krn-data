@@ -22,3 +22,4 @@ SELECT price FROM krn.trades FINAL WHERE symbol IN ('NVDA')
 SELECT price, 1 FROM krn.trades WHERE symbol IN ('NVDA')
 SELECT price FROM krn.trades WHERE symbol IN ('NVDA') OR symbol = 'MSFT'
 SELECT price FROM krn.trades WHERE symbol IN ('NVDA') AND ts_event >= now()
+SELECT price FROM system.trades WHERE provider_seq < 10

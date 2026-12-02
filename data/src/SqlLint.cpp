@@ -290,7 +290,7 @@ std::vector<Found> nameConstructs(const std::vector<Token>& t) {
 
 class Parser {
 public:
-  explicit Parser(const std::vector<Token>& t) : t_(t) {}
+  Parser(const std::vector<Token>& t, std::string_view database) : t_(t), db_(database) {}
 
   // nullopt == the statement is exactly the permitted shape.
   std::optional<Found> run() {
@@ -305,6 +305,11 @@ public:
     clause_ = "FROM clause";
     if (!expectKw("from")) return err("FROM");
     if (cur().kind != Tk::Ident) return err("a database name");
+    if (cur().text != db_) {
+      return Found{"database '" + cur().text + "' (only '" + std::string(db_) +
+                       "' may be read)",
+                   "FROM clause"};
+    }
     ++i_;
     if (!eatPunct(".")) return err("'.' between database and table");
     if (cur().kind != Tk::Ident) return err("a table name");
@@ -456,13 +461,14 @@ private:
 
   const std::vector<Token>& t_;
   std::size_t               i_ = 0;
+  std::string_view          db_;
   std::string               table_;
   std::string               clause_ = "statement";
 };
 
 }  // namespace
 
-std::vector<LintViolation> SqlLint::check(std::string_view sql) {
+std::vector<LintViolation> SqlLint::check(std::string_view sql, std::string_view database) {
   std::vector<LintViolation> out;
   const auto tokens = tokenize(sql);
   if (tokens.size() == 1) {
@@ -473,7 +479,7 @@ std::vector<LintViolation> SqlLint::check(std::string_view sql) {
     out.push_back({std::string(sql), std::move(f.construct), std::move(f.where)});
   }
   if (out.empty()) {
-    Parser p(tokens);
+    Parser p(tokens, database);
     if (auto f = p.run()) {
       out.push_back({std::string(sql), std::move(f->construct), std::move(f->where)});
     }

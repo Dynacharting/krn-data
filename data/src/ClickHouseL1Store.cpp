@@ -30,17 +30,6 @@
 
 namespace krn::data {
 
-std::optional<std::string_view> l1KindName(RecordKind kind) noexcept {
-  switch (kind) {
-    case RecordKind::Trade:     return std::string_view{"trades"};
-    case RecordKind::BookEvent: return std::string_view{"book_events"};
-    case RecordKind::Quote:         // no table: commented out of the DDL
-    case RecordKind::BookSnapshot:  // never read for fill (Q11, ENC-1757)
-      return std::nullopt;
-  }
-  return std::nullopt;
-}
-
 namespace native {
 namespace {
 
@@ -422,8 +411,8 @@ namespace {
 // ENC-1772: every statement this store sends passes krn_shim_sql_lint first
 // (chart-fill §2.2 I1, data-layer D2). A violation is a defect in this code,
 // never a property of L1, so it is Invalid and nothing is sent.
-arrow::Status lintOrRefuse(const std::string& sql) {
-  const auto v = SqlLint::check(sql);
+arrow::Status lintOrRefuse(const std::string& sql, std::string_view database) {
+  const auto v = SqlLint::check(sql, database);
   if (v.empty()) return arrow::Status::OK();
   return arrow::Status::Invalid("krn_shim_sql_lint rejected a statement before it was sent "
                                 "(computation must not leave krn, data-layer D2): ",
@@ -451,7 +440,7 @@ arrow::Result<Completeness> ClickHouseL1Store::isComplete(std::string_view symbo
                                   " has no L1 table a read may select");
   }
   const std::string sql = native::ingestWindowsSql(cfg_.database, symbol, *k);
-  ARROW_RETURN_NOT_OK(lintOrRefuse(sql));
+  ARROW_RETURN_NOT_OK(lintOrRefuse(sql, cfg_.database));
   std::vector<IngestWindowRow> rows;
   arrow::Status st;
   try {
@@ -476,7 +465,7 @@ arrow::Result<std::unique_ptr<IBlockStream>> ClickHouseL1Store::select(
   ARROW_ASSIGN_OR_RAISE(auto schema, native::projectedSchema(sel.kind, sel.columns));
   ARROW_ASSIGN_OR_RAISE(auto sql,
                         native::selectSql(cfg_.database, sel, *schema, cfg_.selectBlockRows));
-  ARROW_RETURN_NOT_OK(lintOrRefuse(sql));
+  ARROW_RETURN_NOT_OK(lintOrRefuse(sql, cfg_.database));
 
   // I3: every (symbol, kind) of the selection must be recorded complete over
   // the whole range before a row is read.

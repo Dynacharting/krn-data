@@ -12,6 +12,17 @@
 
 namespace krn::data {
 
+std::optional<std::string_view> l1KindName(RecordKind kind) noexcept {
+  switch (kind) {
+    case RecordKind::Trade:     return std::string_view{"trades"};
+    case RecordKind::BookEvent: return std::string_view{"book_events"};
+    case RecordKind::Quote:         // no table: commented out of the DDL
+    case RecordKind::BookSnapshot:  // never read for fill (Q11, ENC-1757)
+      return std::nullopt;
+  }
+  return std::nullopt;
+}
+
 std::string tsLiteral(std::int64_t ns) {
   return "fromUnixTimestamp64Nano(toInt64(" + std::to_string(ns) + "), 'UTC')";
 }
