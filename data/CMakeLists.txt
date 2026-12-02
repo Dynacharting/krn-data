@@ -301,6 +301,16 @@ if (KRN_DATA_BUILD_BENCHMARKS)
   target_link_libraries(krn_sql_baseline PRIVATE krn_data clickhouse-cpp-lib)
   krn_apply_warnings(krn_sql_baseline)
   message(STATUS "krn-data: KRN_DATA_BUILD_BENCHMARKS=ON, krn_sql_baseline enabled")
+
+  # krn_b3_bench -- B3 (ENC-1778; chart-fill SPEC D-y, §2.5): fill latency end to
+  # end through a running krn_fill, cold and warm, under the D13 caps it reads
+  # back. A client of krn_fill's wire only; links no fill code.
+  # data/bench/run_b3.sh starts krn_fill, pins cores and runs the cells.
+  add_executable(krn_b3_bench "${CMAKE_CURRENT_SOURCE_DIR}/bench/krn_b3_bench.cpp")
+  target_include_directories(krn_b3_bench SYSTEM PRIVATE ${_kd_chcpp_inc})
+  target_link_libraries(krn_b3_bench PRIVATE krn_data clickhouse-cpp-lib)
+  krn_apply_warnings(krn_b3_bench)
+  message(STATUS "krn-data: KRN_DATA_BUILD_BENCHMARKS=ON, krn_b3_bench enabled")
 endif()
 
 # ---------------------------------------------------------------------------
