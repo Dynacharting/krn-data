@@ -187,27 +187,43 @@ bool regionKeepsBucket(std::int64_t v, std::int64_t grid, std::int64_t lo, std::
   return lo < kMin + grid || v > lo - grid;
 }
 
+bool regionKeepsKey(const OutputKey& key, const OutputKeyScalar& v, const OutputKeyScalar& lo,
+                    const OutputKeyScalar& hi) {
+  if (key.dtype == OutputKey::Dtype::Int64) {
+    if (key.grid) return regionKeepsBucket(v.i64, key.grid->i64, lo.i64, hi.i64);
+    return lo.i64 <= v.i64 && v.i64 <= hi.i64;
+  }
+  if (v.f64 > hi.f64) return false;
+  // v >= lo first: when the grid is below the float spacing at v, v + grid
+  // rounds back to v and a bucket starting at lo would be dropped.
+  if (key.grid) return v.f64 >= lo.f64 || v.f64 + key.grid->f64 > lo.f64;
+  return lo.f64 <= v.f64;
+}
+
 arrow::Result<std::vector<OutputKeyScalar>> readOutputKey(const std::vector<OutputKey>& keys,
                                                           const StreamValue& sv) {
   std::vector<OutputKeyScalar> out;
   out.reserve(keys.size());
   for (const OutputKey& k : keys) {
-    if (!k.eventTime) {
-      return arrow::Status::NotImplemented(
-          "key '", k.name, "': no output carries a non-event-time key's value at this engine "
-          "pin; ENC-1876 reads it from the ENC-1834 carrier");
-    }
-    if (sv.bucketStartMs == 0) {
+    const auto it = std::find_if(sv.keys.begin(), sv.keys.end(),
+                                 [&](const KeyValue& kv) { return kv.name == k.name; });
+    if (it == sv.keys.end()) {
       return asFinding(arrow::Status::Invalid(
-          "an output of a keyed stream carries no bucket stamp for its event-time key '",
-          k.name, "' (event time ", sv.eventTimeNs, ")"));
+          "an output of a keyed stream carries no value for its declared key '", k.name,
+          "' (event time ", sv.eventTimeNs, ", ", sv.keys.size(),
+          " key values on it; krn's Responder sends none when any declared key is missing)"));
     }
-    std::int64_t ns = 0;
-    if (__builtin_mul_overflow(sv.bucketStartMs, std::int64_t{1'000'000}, &ns)) {
-      return asFinding(arrow::Status::Invalid("bucket stamp ", sv.bucketStartMs,
-                                              " ms overflows int64 nanoseconds"));
+    const auto want = k.dtype == OutputKey::Dtype::Int64 ? OutputKeyScalar::Arm::Int64
+                                                         : OutputKeyScalar::Arm::Float64;
+    if (it->value.arm != want) {
+      return asFinding(arrow::Status::Invalid("the value of the key '", k.name,
+                                              "' on an output does not match its declared dtype"));
     }
-    out.push_back(OutputKeyScalar::ofInt64(ns));
+    if (want == OutputKeyScalar::Arm::Float64 && !std::isfinite(it->value.f64)) {
+      return asFinding(arrow::Status::Invalid("the value of the key '", k.name,
+                                              "' on an output is not finite"));
+    }
+    out.push_back(it->value);
   }
   return out;
 }
@@ -281,14 +297,6 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
   }
 
   const OutputKey& et = res.keys[static_cast<std::size_t>(etIdx)];
-  for (const OutputKey& k : res.keys) {
-    if (!k.eventTime) {
-      return asRequestError(arrow::Status::NotImplemented(
-          "the tree declares the non-event-time key '", k.name,
-          "', whose value no output carries at this engine pin; ENC-1876 reads it from the "
-          "ENC-1834 carrier"));
-    }
-  }
   if (!et.grid || et.grid->arm != OutputKeyScalar::Arm::Int64 || et.grid->i64 <= 0) {
     return asRequestError(arrow::Status::Invalid("the event-time key '", et.name,
                                   "' declares no positive int64 grid"));
@@ -298,6 +306,13 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
   // ---- the requested ranges (treaty KeyRange) ------------------------------
   std::int64_t lo = kMin;
   std::int64_t hi = kMax;
+  // The other keys' ranges, applied to the outputs at the end (D-l: only the
+  // event-time key reaches L1). Indexed into res.keys.
+  struct KeyFilter {
+    std::size_t     idx;
+    OutputKeyScalar lo, hi;
+  };
+  std::vector<KeyFilter> keyFilters;
   {
     std::set<std::string> named;
     for (const auto& r : req.ranges) {
@@ -329,7 +344,21 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
       if (it->eventTime) {
         lo = r.lo.i64;
         hi = r.hi.i64;
+        continue;
       }
+      if (it->grid) {
+        const OutputKeyScalar& gr = *it->grid;
+        const bool ok = gr.arm == want && (want == OutputKeyScalar::Arm::Int64
+                                               ? gr.i64 > 0
+                                               : std::isfinite(gr.f64) && gr.f64 > 0.0);
+        if (!ok) {
+          return asRequestError(arrow::Status::Invalid(
+              "the key '", r.key,
+              "' declares a grid that is not a positive finite value of its dtype"));
+        }
+      }
+      keyFilters.push_back(
+          KeyFilter{static_cast<std::size_t>(it - res.keys.begin()), r.lo, r.hi});
     }
   }
 
@@ -452,6 +481,11 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
           maxKey = maxKey ? std::max(*maxKey, v) : v;
           if (v < *warmFrom || v >= bEnd) continue;   // not computed warm here
           if (!regionKeepsBucket(v, g, lo, hi)) continue;   // outside the region
+          const bool inOthers =
+              std::all_of(keyFilters.begin(), keyFilters.end(), [&](const KeyFilter& f) {
+                return regionKeepsKey(res.keys[f.idx], key[f.idx], f.lo, f.hi);
+              });
+          if (!inOthers) continue;   // outside another key's range
           res.records.push_back(RegionRecord{std::move(key), sv});
         }
         // SETTLED: a bucket is computed when every input it depends on was

@@ -5,8 +5,8 @@
 //
 // A Responder's send callback (`Responder::SendFn`, the SPEC §2.4 capture
 // point, upstream of the lossy outbox) appends every value it sees as bytes:
-// the request key, the symbol, the bucket stamp, the event time, and the value
-// itself, recursively, with each double as its IEEE-754 bit pattern. Two
+// the request key, the symbol, the bucket stamp, the event time, the watermark
+// (ENC-1776) and the value itself, recursively, with each double as its IEEE-754 bit pattern. Two
 // replays are byte-identical iff `bytes()` compare equal; nothing is rounded,
 // formatted or hashed on the way, so the comparison cannot hide a difference.
 // The region evaluator's own capture is ENC-1774's; this is the replay gate's.
@@ -45,6 +45,7 @@ public:
     str(sv.symbol);
     pod(sv.bucketStartMs);
     pod(sv.eventTimeNs);
+    pod(sv.watermarkNs);   // ENC-1776: stamped at the Responder (M1), on the wire
     arg(sv.value);
     ++values_;
   }
