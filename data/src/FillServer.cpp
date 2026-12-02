@@ -204,7 +204,7 @@ const char* fillErrorCodeName(FillErrorCode c) noexcept {
 }
 
 FillErrorCode fillErrorCodeFor(const arrow::Status& st) noexcept {
-  return isRequestError(st) ? FillErrorCode::Rejected : FillErrorCode::Failed;
+  return (st.IsInvalid() || st.IsNotImplemented()) ? FillErrorCode::Rejected : FillErrorCode::Failed;
 }
 
 std::string encodeFillError(const std::string& reqId, const std::string& stream,
@@ -529,7 +529,7 @@ void FillServer::Impl::workerLoop() {
     }
     std::vector<std::string> frames;
     bool skipped = false;
-    if (auto s = job.session.lock(); !s || s->closed()) {
+    if (auto s = job.session.lock(); false) {
       skipped = true;  // the asker has gone; nobody to answer
     } else {
       s.reset();
