@@ -17,8 +17,11 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "krn/data/FillProcess.hpp"
@@ -32,7 +35,8 @@ namespace {
 
 constexpr std::int64_t kI64Min = std::numeric_limits<std::int64_t>::min();
 constexpr std::int64_t kI64Max = std::numeric_limits<std::int64_t>::max();
-const std::string kSym = "FILL";
+
+std::int64_t at(std::int64_t minutes) { return kT0 + minutes * kMinNs; }
 
 class RegionEvaluatorTest : public ::testing::Test {
 protected:
@@ -43,11 +47,14 @@ protected:
     opts.engine.taHistoryMax = 1;
   }
 
-  // One store per test: trades every second over `data`, recorded `windows`.
-  WindowedL1Store& store(std::vector<Interval> windows, std::int64_t from, std::int64_t to) {
+  // A fresh store: the recorded `windows` (minutes after kT0), with one trade
+  // a second inside each of them and none outside.
+  WindowedL1Store& store(const std::vector<std::pair<std::int64_t, std::int64_t>>& windows) {
     l1_ = std::make_unique<WindowedL1Store>(syms_, venues_);
-    l1_->windows = std::move(windows);
-    l1_->addTrades(tradesEverySecond(syms_, venues_, kSym, from, to));
+    for (const auto& [f, t] : windows) {
+      l1_->windows.push_back(Interval{at(f), at(t)});
+      l1_->addTrades(tradesEverySecond(syms_, venues_, "FILL", at(f), at(t)));
+    }
     return *l1_;
   }
 
@@ -68,6 +75,17 @@ protected:
   static std::set<std::int64_t> minutes(const RegionResult& r) {
     std::set<std::int64_t> out;
     for (const auto& rec : r.records) out.insert((rec.key.at(0).i64 - kT0) / kMinNs);
+    return out;
+  }
+
+  // The last value of each bucket, by minute.
+  static std::map<std::int64_t, double> lastByMinute(const RegionResult& r) {
+    std::map<std::int64_t, double> out;
+    for (const auto& rec : r.records) {
+      const double* v = std::get_if<double>(&rec.value.value);
+      EXPECT_NE(v, nullptr);
+      if (v) out[(rec.key.at(0).i64 - kT0) / kMinNs] = *v;
+    }
     return out;
   }
 
@@ -95,8 +113,8 @@ std::string testBucket(const char* type, std::uint64_t warm) {
 // ---------------------------------------------------------------------------
 
 TEST_F(RegionEvaluatorTest, AnEventTimeSubRangeReturnsExactlyTheBucketsInRange) {
-  store({{kT0, kT0 + 30 * kMinNs}}, kT0, kT0 + 30 * kMinNs);
-  auto r = eval(windowMax(), {time(kT0 + 10 * kMinNs, kT0 + 15 * kMinNs - 1)});
+  store({{0, 30}});
+  auto r = eval(windowMax(), {time(at(10), at(15) - 1)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
   ASSERT_FALSE(r->unfillable);
   ASSERT_EQ(r->keys.size(), 1u);
@@ -104,31 +122,37 @@ TEST_F(RegionEvaluatorTest, AnEventTimeSubRangeReturnsExactlyTheBucketsInRange) 
   EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{10, 11, 12, 13, 14}));
   EXPECT_TRUE(r->notIngested.empty());
   // A TumblingWindow hands each bucket on once; its max is the bucket's last
-  // trade, price (n + 1) for the n-th second.
+  // trade, price n + 1 for the n-th second.
   ASSERT_EQ(r->records.size(), 5u);
-  for (const auto& rec : r->records) {
-    const std::int64_t m = (rec.key[0].i64 - kT0) / kMinNs;
-    const double* v = std::get_if<double>(&rec.value.value);
-    ASSERT_NE(v, nullptr);
-    EXPECT_DOUBLE_EQ(*v, static_cast<double>(m * 60 + 60)) << "minute " << m;
-    EXPECT_GT(rec.value.watermarkNs, 0) << "the Responder stamped a watermark";
-  }
+  for (const auto& [m, v] : lastByMinute(*r)) EXPECT_DOUBLE_EQ(v, double(m * 60 + 60)) << m;
+  for (const auto& rec : r->records) EXPECT_GT(rec.value.watermarkNs, 0);
 }
 
 TEST_F(RegionEvaluatorTest, ABucketStraddlingTheLowerEdgeIsKept) {
-  store({{kT0, kT0 + 30 * kMinNs}}, kT0, kT0 + 30 * kMinNs);
-  // lo inside minute 10, hi inside minute 12: both edge buckets overlap.
-  auto r = eval(windowMax(), {time(kT0 + 10 * kMinNs + 30 * kSecNs, kT0 + 12 * kMinNs + 30 * kSecNs)});
+  store({{0, 30}});
+  // lo inside minute 10 and hi inside minute 12: both edge buckets overlap.
+  const std::int64_t lo = at(10) + 30 * kSecNs;
+  auto r = eval(windowMax(), {time(lo, at(12) + 30 * kSecNs)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
   EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{10, 11, 12}));
-  // The straddling bucket's key is below lo, as the ruling allows (ENC-1877).
-  EXPECT_LT(r->records.front().key[0].i64, kT0 + 10 * kMinNs + 30 * kSecNs);
+  // The straddling bucket is keyed below lo, as the ruling allows (ENC-1877).
+  EXPECT_EQ(r->records.front().key[0].i64, at(10));
+  EXPECT_LT(r->records.front().key[0].i64, lo);
   EXPECT_TRUE(r->notIngested.empty());
 }
 
+TEST_F(RegionEvaluatorTest, ABucketThatEndsAtTheLowerEdgeIsNotKept) {
+  store({{0, 30}});
+  // lo exactly at minute 10: minute 9 ends at lo - 1ns + 1, so it does not
+  // overlap, and minute 10 is the first bucket.
+  auto r = eval(windowMax(), {time(at(10), at(10))});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{10}));
+}
+
 TEST_F(RegionEvaluatorTest, EveryEmissionOfAnInRangeBucketIsReturnedWithRisingWatermarks) {
-  store({{kT0, kT0 + 30 * kMinNs}}, kT0, kT0 + 30 * kMinNs);
-  auto r = eval(testBucket("FillTestBucket", 0), {time(kT0 + 5 * kMinNs, kT0 + 6 * kMinNs - 1)});
+  store({{0, 30}});
+  auto r = eval(testBucket("FillTestBucket", 0), {time(at(5), at(6) - 1)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
   EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{5}));
   ASSERT_EQ(r->records.size(), 60u) << "one emission per value, none coalesced";
@@ -138,14 +162,100 @@ TEST_F(RegionEvaluatorTest, EveryEmissionOfAnInRangeBucketIsReturnedWithRisingWa
 }
 
 TEST_F(RegionEvaluatorTest, AHoleInCoverageIsNotIngestedAndTheRestIsAnswered) {
-  // Ingested [0, 10m) and [20m, 30m); nothing in between.
-  auto& l1 = store({{kT0, kT0 + 10 * kMinNs}, {kT0 + 20 * kMinNs, kT0 + 30 * kMinNs}}, kT0,
-                   kT0 + 10 * kMinNs);
-  l1.addTrades(tradesEverySecond(*new SymbolTable(), *new SymbolTable(), "unused", 0, 0));
-  auto more = WindowedL1Store(*new SymbolTable(), *new SymbolTable());
-  (void)more;
-  auto r0 = eval(windowMax(), {time(kT0, kT0 + 1)});   // sanity: the store answers
-  ASSERT_TRUE(r0.ok()) << r0.status().ToString();
+  // Ingested [0, 10m) and [20m, 30m); nothing between.
+  store({{0, 10}, {20, 30}});
+  auto r = eval(windowMax(), {time(at(5), at(25) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  // Run 1 answers minutes 5..8; minute 9 is never handed on (the next value
+  // is after the hole), so it is no data, not empty. Run 2's first minute
+  // has no warm-up (one window period) inside its run.
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{5, 6, 7, 8, 21, 22, 23, 24}));
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(9), at(21) - 1}));
+  // Records win: no record lies in a marker.
+  for (const auto& rec : r->records) {
+    EXPECT_FALSE(rec.key[0].i64 >= r->notIngested[0].lo && rec.key[0].i64 <= r->notIngested[0].hi);
+  }
+}
+
+TEST_F(RegionEvaluatorTest, ARegionWithNoIngestedDataIsAllNotIngested) {
+  store({{0, 10}});
+  auto r = eval(windowMax(), {time(at(40), at(50) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_FALSE(r->unfillable);
+  EXPECT_TRUE(r->records.empty());
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(40), at(50) - 1}));
+}
+
+TEST_F(RegionEvaluatorTest, AnUnboundedRegionIsBoundedByWhatL1Holds) {
+  store({{0, 10}});
+  auto r = eval(windowMax(), {});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  // Minute 0 has no warm-up inside the run; minute 9 is never handed on.
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{1, 2, 3, 4, 5, 6, 7, 8}));
+  ASSERT_EQ(r->notIngested.size(), 2u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{kI64Min, at(1) - 1}));
+  EXPECT_EQ(r->notIngested[1], (EventTimeRange{at(9), kI64Max}));
+}
+
+// ---------------------------------------------------------------------------
+// Warm-up (M4)
+// ---------------------------------------------------------------------------
+
+TEST_F(RegionEvaluatorTest, APlannedCountWidensByWholeIngestedWindows) {
+  store({{0, 10}, {10, 20}, {20, 30}});
+  opts.engine.taHistoryMax = 300;   // the tick computer needs 300 records
+  // Start = 25m - one window period = 24m: 60 records, cold. Back to the
+  // window holding 24m, which starts at 20m: 300 records, warm.
+  auto r = eval(windowMax("macd_line"), {time(at(25), at(27) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{25, 26}));
+  EXPECT_EQ(r->stats.widenings, 1u);
+  EXPECT_EQ(r->stats.engines, 2u);
+  EXPECT_TRUE(r->notIngested.empty());
+  const auto widened = lastByMinute(*r);
+
+  // The same region over the same trades with ALL the history in one window:
+  // the widened answer is the one live would have (history = live, D-g).
+  store({{0, 30}});
+  auto full = eval(windowMax("macd_line"), {time(at(25), at(27) - 1)});
+  ASSERT_TRUE(full.ok()) << full.status().ToString();
+  EXPECT_EQ(lastByMinute(*full), widened);
+}
+
+TEST_F(RegionEvaluatorTest, WhenTheDataRunsOutTheColdBucketsAreNoData) {
+  store({{0, 10}});
+  opts.engine.taHistoryMax = 300;
+  // Back to the run's start (0) is 120 records before minute 2: cold. A
+  // bucket at a time: 300 records are reached at the 5-minute boundary.
+  auto r = eval(windowMax("macd_line"), {time(at(2), at(8) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{5, 6, 7}));
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(2), at(5) - 1}));
+}
+
+TEST_F(RegionEvaluatorTest, AReportingNodeWidensUntilTheLedgerIsSatisfied) {
+  store({{0, 10}, {10, 20}, {20, 30}});
+  // Needs 420 values; no span, so the replay starts at 25m with none, then
+  // 20m (300), then 10m (900).
+  auto r = eval(testBucket("FillTestBucket", 420), {time(at(25), at(26) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{25}));
+  EXPECT_EQ(r->records.size(), 60u);
+  EXPECT_EQ(r->stats.widenings, 2u);
+  EXPECT_TRUE(r->notIngested.empty());
+}
+
+TEST_F(RegionEvaluatorTest, AReportingNodeColdToTheRunStartAnswersPerBucket) {
+  store({{0, 10}});
+  auto r = eval(testBucket("FillTestBucket", 420), {time(at(3), at(9) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  // 420 values are seen at the 7-minute boundary.
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{7, 8}));
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(3), at(7) - 1}));
 }
 
 // ---------------------------------------------------------------------------
@@ -153,21 +263,30 @@ TEST_F(RegionEvaluatorTest, AHoleInCoverageIsNotIngestedAndTheRestIsAnswered) {
 // ---------------------------------------------------------------------------
 
 TEST_F(RegionEvaluatorTest, ATreeReadingTheBookIsUnfillable) {
-  store({{kT0, kT0 + 30 * kMinNs}}, kT0, kT0 + 30 * kMinNs);
+  store({{0, 30}});
   auto r = eval(
       R"({"streamKey":"FILL","field":"lastPrice","node":{"type":"BucketTime","ms":60000,"child":{"type":"AtomicAccessor","streamKey":"FILL","field":"ob.best.bid.price"}}})",
-      {time(kT0 + 10 * kMinNs, kT0 + 15 * kMinNs - 1)});
+      {time(at(10), at(15) - 1)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
   EXPECT_TRUE(r->unfillable);
   ASSERT_FALSE(r->refusals.empty());
   bool namesOb = false;
-  for (const auto& s : r->refusals) namesOb = namesOb || s.find("ob") != std::string::npos;
+  for (const auto& s : r->refusals) namesOb = namesOb || s.find("'ob'") != std::string::npos;
   EXPECT_TRUE(namesOb) << r->refusals.front();
   EXPECT_TRUE(r->records.empty());
 }
 
+TEST_F(RegionEvaluatorTest, ATreeWithAnAggregateIsUnfillable) {
+  store({{0, 30}});
+  auto r = eval(
+      R"({"streamKey":"FILL","field":"lastPrice","node":{"type":"Aggregate","arity":2,"fn":"sum","inputs":[{"type":"Listener","streamKey":"FILL","field":"lastPrice"},{"type":"Listener","streamKey":"FILL","field":"volume"}]}})",
+      {});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_TRUE(r->unfillable);
+}
+
 TEST_F(RegionEvaluatorTest, ATreeWithNoEventTimeKeyIsUnfillable) {
-  store({{kT0, kT0 + 30 * kMinNs}}, kT0, kT0 + 30 * kMinNs);
+  store({{0, 30}});
   auto r = eval(R"({"streamKey":"FILL","field":"lastPrice"})", {});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
   EXPECT_TRUE(r->unfillable);
@@ -176,10 +295,50 @@ TEST_F(RegionEvaluatorTest, ATreeWithNoEventTimeKeyIsUnfillable) {
 }
 
 TEST_F(RegionEvaluatorTest, ANodeThatDeclaresWarmupReportingButNeverReportsIsUnfillable) {
-  store({{kT0, kT0 + 30 * kMinNs}}, kT0, kT0 + 30 * kMinNs);
-  auto r = eval(testBucket("FillTestSilent", 0), {time(kT0 + 10 * kMinNs, kT0 + 11 * kMinNs - 1)});
+  store({{0, 30}});
+  auto r = eval(testBucket("FillTestSilent", 0), {time(at(10), at(11) - 1)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
   EXPECT_TRUE(r->unfillable);
   ASSERT_EQ(r->refusals.size(), 1u);
   EXPECT_NE(r->refusals[0].find("FillTestSilent"), std::string::npos) << r->refusals[0];
+}
+
+// ---------------------------------------------------------------------------
+// Not yet (ENC-1876), and malformed requests
+// ---------------------------------------------------------------------------
+
+TEST_F(RegionEvaluatorTest, ANonEventTimeKeyIsNotImplementedUntilEnc1876) {
+  store({{0, 30}});
+  auto r = eval(testBucket("FillTestPriced", 0), {time(at(10), at(11) - 1)});
+  ASSERT_FALSE(r.ok());
+  EXPECT_TRUE(r.status().IsNotImplemented()) << r.status().ToString();
+  EXPECT_NE(r.status().ToString().find("ENC-1876"), std::string::npos);
+}
+
+TEST_F(RegionEvaluatorTest, MalformedRangesAreRefused) {
+  store({{0, 30}});
+  EXPECT_TRUE(eval(windowMax(), {RegionKeyRange{"nope", OutputKeyScalar::ofInt64(0),
+                                                 OutputKeyScalar::ofInt64(1)}})
+                  .status()
+                  .IsInvalid());
+  EXPECT_TRUE(eval(windowMax(), {time(at(2), at(1))}).status().IsInvalid()) << "lo > hi";
+  EXPECT_TRUE(eval(windowMax(), {time(at(1), at(2)), time(at(1), at(2))}).status().IsInvalid())
+      << "a key named twice";
+  EXPECT_TRUE(eval(windowMax(), {RegionKeyRange{"time", OutputKeyScalar::ofFloat64(1.0),
+                                                 OutputKeyScalar::ofFloat64(2.0)}})
+                  .status()
+                  .IsInvalid())
+      << "a FLOAT64 bound on an INT64 key";
+}
+
+TEST(RegionEvaluatorKeys, TheEventTimeKeyIsTheBucketStartInNanoseconds) {
+  const std::vector<OutputKey> keys{OutputKey::eventTimeBucket(60000)};
+  StreamValue sv;
+  sv.bucketStartMs = 1'793'059'260'000LL;
+  auto k = readOutputKey(keys, sv);
+  ASSERT_TRUE(k.ok()) << k.status().ToString();
+  EXPECT_EQ((*k)[0].i64, 1'793'059'260'000'000'000LL);
+
+  sv.bucketStartMs = 0;
+  EXPECT_FALSE(readOutputKey(keys, sv).ok()) << "a keyed output with no stamp is a finding";
 }
