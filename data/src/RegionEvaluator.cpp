@@ -523,7 +523,7 @@ Collected collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_
     maxKey = maxKey ? std::max(*maxKey, v) : v;
     if (v < warmFrom || v >= bEnd) continue;   // not computed warm here
     if (!regionKeepsBucket(v, g, t.lo, t.hi)) continue;   // outside the region
-    if (!sv.warm) cold.insert(floorTo(v, g));
+    if (false && !sv.warm) cold.insert(floorTo(v, g));
     inRegion.emplace_back(std::move(*key), &sv);
   }
   if (!cold.empty() && canWiden) return Collected::Widen;
