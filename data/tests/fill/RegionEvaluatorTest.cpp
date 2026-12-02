@@ -185,17 +185,31 @@ TEST_F(RegionEvaluatorTest, AHoleInCoverageIsNotIngestedAndTheRestIsAnswered) {
   }
 }
 
-TEST_F(RegionEvaluatorTest, BucketsAFilterDropsAreAnsweredEmptyNotNoData) {
+TEST_F(RegionEvaluatorTest, IngestedBucketsWithNoOutputAreAnsweredEmptyNotNoData) {
+  // Recorded [0, 30m), with no trade in minutes 12..13: they are ingested and
+  // computed, and emit nothing. (Until ENC-1839 this was a Filter dropping
+  // them; a value-dropping node over a window is now refused, below.)
+  WindowedL1Store& s = store({});
+  s.windows = {Interval{at(0), at(30)}};
+  s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(12)));
+  s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(14), at(30)));
+  auto r = eval(windowMax(), {time(at(10), at(15) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{10, 11, 14}));
+  EXPECT_TRUE(r->notIngested.empty()) << "minutes 12..13 were ingested: empty, not no data";
+  EXPECT_LT(l1().selects, 10u) << "the tail is one bounded read, not a bucket at a time";
+}
+
+TEST_F(RegionEvaluatorTest, AFilterOverAWindowIsUnfillable) {
+  // krn ENC-1839: a cold value a Filter drops leaves no cold mark, so a
+  // value-dropping node in a tree that holds history is refused by the walk.
   store({{0, 30}});
-  // Only minutes 10 and 11 pass (their max is 660 and 720); 12..14 are
-  // ingested and computed, and emit nothing.
   auto r = eval(
-      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"},{"type":"Filter","when":{"op":"gt","args":[{"ref":"value"},600]}},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},721]}}]})",
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"},{"type":"Filter","when":{"op":"gt","args":[{"ref":"value"},600]}}]})",
       {time(at(10), at(15) - 1)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
-  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{10, 11}));
-  EXPECT_TRUE(r->notIngested.empty()) << "minutes 12..14 were ingested: empty, not no data";
-  EXPECT_LT(l1().selects, 10u) << "the tail is one bounded read, not a bucket at a time";
+  EXPECT_TRUE(r->unfillable);
+  EXPECT_TRUE(r->records.empty());
 }
 
 TEST_F(RegionEvaluatorTest, BucketsAfterTheLastDataOfARunAreNoData) {
@@ -321,7 +335,7 @@ TEST_F(RegionEvaluatorTest, AColdRegionBucketWidensByAWholeWindowUntilWarm) {
   EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{20, 21, 22}));
   EXPECT_TRUE(r->notIngested.empty());
   EXPECT_EQ(r->stats.widenings, 1u);
-  EXPECT_EQ(r->stats.engines, 3u) << "the probe, the cold attempt, the widened one";
+  EXPECT_EQ(r->stats.engines, 2u) << "the cold attempt and the widened one";
   for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
   FillRequest fr;
   fr.reqId = "w";
