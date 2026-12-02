@@ -146,6 +146,11 @@ inline std::vector<TickRecord> tradesEverySecond(SymbolTable& syms, SymbolTable&
 //                    (an (H)-shaped second key) and stamps its value on the
 //                    ENC-1834 carrier: the input value floored to the tick.
 //   FillTestUnpriced declares the same `price` key and never stamps it.
+//   FillTestColdFirst {periodMs, warmValues}: as FillTestBucket, but its first
+//                    `warmValues` outputs are COLD (StreamValue::warm, ENC-1839)
+//                    and it neither reports nor declares any history, so the
+//                    ledger and the planned count never see it: only the bit
+//                    on its outputs says those buckets are cold (ENC-1901).
 class FillTestBucketNode final : public INode {
 public:
   enum class Price { None, Stamped, Declared };
@@ -201,8 +206,10 @@ inline void registerFillTestNodeTypes() {
     return s.HasMember("tick") ? s["tick"].GetDouble() : 0.25;
   };
   using Price = FillTestBucketNode::Price;
-  for (const char* t : {"FillTestBucket", "FillTestSilent", "FillTestPriced", "FillTestUnpriced"}) {
-    const bool  silent = std::string(t) == "FillTestSilent";
+  for (const char* t : {"FillTestBucket", "FillTestSilent", "FillTestPriced", "FillTestUnpriced",
+                        "FillTestColdFirst"}) {
+    const bool  coldFirst = std::string(t) == "FillTestColdFirst";
+    const bool  silent = std::string(t) == "FillTestSilent" || coldFirst;
     const Price price  = std::string(t) == "FillTestPriced"     ? Price::Stamped
                          : std::string(t) == "FillTestUnpriced" ? Price::Declared
                                                                 : Price::None;
@@ -214,7 +221,8 @@ inline void registerFillTestNodeTypes() {
                                                       tick(spec), std::move(down));
         });
     engine::NodeTypeRegistry::declareFill(
-        t, engine::FillDeclaration::replayableReportingWarmup().trackingWarmth());
+        t, coldFirst ? engine::FillDeclaration::replayableWith()
+                     : engine::FillDeclaration::replayableReportingWarmup().trackingWarmth());
     engine::NodeTypeRegistry::declareOutputKeys(t, [=](const rapidjson::Value& spec) {
       std::vector<OutputKey> keys{OutputKey::eventTimeBucket(period(spec))};
       if (priced) {
