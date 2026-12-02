@@ -1,0 +1,261 @@
+// Several regions in one replay (ENC-1897; chart fill D-y, D-l).
+//
+// Acceptance, at the evaluator:
+//   * every request of a batch is answered byte for byte as it is alone,
+//     including when the trees' warm-up verdicts split the batch (a tree
+//     warm at once, trees that widen to different windows, trees whose data
+//     runs out at different buckets, an unreported tree) and when requests
+//     belong to different cohorts;
+//   * an OHLC view's four trees read L1 as often as one tree does;
+//   * cancellation: a set flag stops the evaluation, inside a replay too,
+//     and a store's own Cancelled with the flag clear is that request's
+//     failure, never a cancellation.
+#include "fill/FillTestSupport.hpp"
+
+#include <gtest/gtest.h>
+#include <rapidjson/document.h>
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "krn/data/FillProcess.hpp"
+#include "krn/data/FillServer.hpp"
+#include "krn/data/RegionEvaluator.hpp"
+#include "krn/data/ReplaySource.hpp"
+
+using namespace krn;
+using namespace krn::data;
+using namespace krn::data::filltest;
+
+namespace {
+
+std::int64_t at(std::int64_t minutes) { return kT0 + minutes * kMinNs; }
+
+RegionKeyRange timeRange(std::int64_t lo, std::int64_t hi) {
+  return RegionKeyRange{"time", OutputKeyScalar::ofInt64(lo), OutputKeyScalar::ofInt64(hi)};
+}
+
+std::string ohlc(const char* fn) {
+  return std::string(R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":")") +
+         fn + R"("}]})";
+}
+std::string testBucket(const char* type, std::uint64_t warm) {
+  return std::string(R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":")") + type +
+         R"(","periodMs":60000,"warmValues":)" + std::to_string(warm) + "}]}";
+}
+
+// The answer as krn_fill would put it on the wire: the reply's frames, or
+// the error's code and message.
+std::vector<std::string> wire(const arrow::Result<RegionResult>& r) {
+  if (!r.ok()) return {"error " + std::string(fillErrorCodeName(fillErrorCodeFor(r.status()))) +
+                       ": " + r.status().ToString()};
+  FillRequest req;
+  req.reqId = "q";
+  req.manifestHash = "h";
+  return encodeFillReply(req, *r, 7);
+}
+
+// Sets `flag` when a select is made, so the replay that follows is cancelled
+// from inside; or answers every select Cancelled with the flag untouched.
+class CancellingL1 final : public IL1Store {
+public:
+  CancellingL1(const IL1Store& inner, std::atomic<bool>* flag) : inner_(inner), flag_(flag) {}
+  std::string_view name() const noexcept override { return "cancelling"; }
+  arrow::Result<Completeness> isComplete(std::string_view s, RecordKind k,
+                                         TimeRange r) const override {
+    return inner_.isComplete(s, k, r);
+  }
+  arrow::Result<std::unique_ptr<IBlockStream>> select(const Selection& sel) const override {
+    if (storeCancelled) return arrow::Status::Cancelled("the store's own Cancelled (test)");
+    if (flag_ != nullptr) flag_->store(true);
+    return inner_.select(sel);
+  }
+  bool storeCancelled = false;
+
+private:
+  const IL1Store&    inner_;
+  std::atomic<bool>* flag_;
+};
+
+class RegionBatchTest : public ::testing::Test {
+protected:
+  void SetUp() override {
+    ASSERT_TRUE(enterFillProcess().ok());
+    registerFillTestNodeTypes();
+    opts.engine.taHistoryMax = 1;
+  }
+
+  WindowedL1Store& store(const std::vector<std::pair<std::int64_t, std::int64_t>>& windows) {
+    l1_ = std::make_unique<WindowedL1Store>(syms_, venues_);
+    for (const auto& [f, t] : windows) {
+      l1_->windows.push_back(Interval{at(f), at(t)});
+      l1_->addTrades(tradesEverySecond(syms_, venues_, "FILL", at(f), at(t)));
+    }
+    return *l1_;
+  }
+
+  // The requests, parsed and kept alive by the fixture.
+  std::vector<RegionRequest> requests(
+      const std::vector<std::pair<std::string, std::vector<RegionKeyRange>>>& specs) {
+    docs_.clear();
+    std::vector<RegionRequest> out;
+    for (const auto& [json, ranges] : specs) {
+      docs_.push_back(std::make_unique<rapidjson::Document>());
+      docs_.back()->Parse(json.c_str());
+      EXPECT_FALSE(docs_.back()->HasParseError()) << json;
+      out.push_back(RegionRequest{docs_.back().get(), ranges});
+    }
+    return out;
+  }
+
+  // Each request alone, then all of them in one batch: equal on the wire.
+  void expectBatchEqualsAlone(const std::vector<RegionRequest>& reqs) {
+    std::vector<std::vector<std::string>> alone;
+    for (const auto& r : reqs) alone.push_back(wire(evaluateRegion(*l1_, r, opts)));
+    auto batch = evaluateRegions(*l1_, reqs, opts);
+    ASSERT_TRUE(batch.ok()) << batch.status().ToString();
+    ASSERT_EQ(batch->size(), reqs.size());
+    for (std::size_t i = 0; i < reqs.size(); ++i) {
+      EXPECT_EQ(wire((*batch)[i]), alone[i]) << "request " << i;
+    }
+  }
+
+  RegionEvaluatorOptions opts;
+  std::unique_ptr<WindowedL1Store> l1_;
+
+private:
+  SymbolTable syms_, venues_;
+  std::vector<std::unique_ptr<rapidjson::Document>> docs_;
+};
+
+}  // namespace
+
+TEST_F(RegionBatchTest, AnOhlcViewIsByteIdenticalToItsTreesAloneAndReadsL1Once) {
+  store({{0, 60}});
+  const auto range = std::vector<RegionKeyRange>{timeRange(at(5), at(55) - 1)};
+  auto reqs = requests({{ohlc("first"), range},
+                        {ohlc("max"), range},
+                        {ohlc("min"), range},
+                        {ohlc("last"), range}});
+  // One tree alone: how many L1 reads one replay takes.
+  l1_->selects = 0;
+  auto one = evaluateRegion(*l1_, reqs[0], opts);
+  ASSERT_TRUE(one.ok()) << one.status().ToString();
+  ASSERT_EQ(one->records.size(), 50u);
+  const std::size_t perTree = l1_->selects;
+  ASSERT_GT(perTree, 0u);
+
+  l1_->selects = 0;
+  auto batch = evaluateRegions(*l1_, reqs, opts);
+  ASSERT_TRUE(batch.ok()) << batch.status().ToString();
+  EXPECT_EQ(l1_->selects, perTree) << "four trees, one replay";
+  for (const auto& r : *batch) {
+    ASSERT_TRUE(r.ok()) << r.status().ToString();
+    EXPECT_EQ(r->stats.engines, 1u);
+  }
+  // The four values differ (open < close within each minute), so a mixed-up
+  // capture would show.
+  EXPECT_NE(wire((*batch)[0]), wire((*batch)[3]));
+  expectBatchEqualsAlone(reqs);
+}
+
+TEST_F(RegionBatchTest, SplitWarmupVerdictsStayByteIdentical) {
+  // One run of three recorded windows. With no span the replay starts at
+  // 25m with no values; then 20m (300), 10m (900), 0 (1500), after which
+  // the data has run out and the rest go a bucket at a time.
+  store({{0, 10}, {10, 20}, {20, 40}});
+  const auto range = std::vector<RegionKeyRange>{timeRange(at(25), at(35) - 1)};
+  auto reqs = requests({
+      {testBucket("FillTestBucket", 0), range},      // warm at 20m
+      {testBucket("FillTestBucket", 300), range},    // warm at 20m, with the first
+      {testBucket("FillTestBucket", 420), range},    // widens once more: 10m
+      {testBucket("FillTestSilent", 0), range},      // unreported: unfillable
+      {testBucket("FillTestBucket", 1500), range},   // warm at 0 while two stay cold
+      {testBucket("FillTestBucket", 1700), range},   // data runs out: warm after 28m
+      {testBucket("FillTestBucket", 2000), range},   // data runs out: warm after 33m
+      {ohlc("max"), range},                          // another cohort (a span)
+      {testBucket("FillTestBucket", 0), {timeRange(at(30), at(32) - 1)}},   // another region
+  });
+  auto batch = evaluateRegions(*l1_, reqs, opts);
+  ASSERT_TRUE(batch.ok()) << batch.status().ToString();
+  // The split is the one the comments describe, so each path above ran.
+  ASSERT_TRUE((*batch)[3].ok());
+  EXPECT_TRUE((*batch)[3]->unfillable);
+  for (std::size_t i : {0u, 1u, 2u, 4u, 5u, 6u}) {
+    ASSERT_TRUE((*batch)[i].ok()) << i << ": " << (*batch)[i].status().ToString();
+  }
+  EXPECT_EQ((*batch)[0]->stats.widenings, 1u);
+  EXPECT_EQ((*batch)[2]->stats.widenings, 2u);
+  EXPECT_EQ((*batch)[4]->stats.widenings, 3u);
+  EXPECT_TRUE((*batch)[4]->notIngested.empty());
+  ASSERT_EQ((*batch)[5]->notIngested.size(), 1u);
+  EXPECT_EQ((*batch)[5]->notIngested[0], (EventTimeRange{at(25), at(29) - 1}));
+  ASSERT_EQ((*batch)[6]->notIngested.size(), 1u);
+  EXPECT_EQ((*batch)[6]->notIngested[0], (EventTimeRange{at(25), at(34) - 1}));
+  expectBatchEqualsAlone(reqs);
+}
+
+TEST_F(RegionBatchTest, ABatchOfOneIsTheSingleEvaluation) {
+  store({{0, 30}});
+  auto reqs = requests({{ohlc("last"), {timeRange(at(3), at(20) - 1)}}});
+  expectBatchEqualsAlone(reqs);
+}
+
+TEST_F(RegionBatchTest, ASetFlagCancelsBeforeAnything) {
+  store({{0, 30}});
+  auto reqs = requests({{ohlc("max"), {timeRange(at(3), at(20) - 1)}}});
+  std::atomic<bool> flag{true};
+  l1_->selects = 0;
+  auto r = evaluateRegions(*l1_, reqs, opts, &flag);
+  ASSERT_FALSE(r.ok());
+  EXPECT_TRUE(r.status().IsCancelled()) << r.status().ToString();
+  EXPECT_EQ(l1_->selects, 0u);
+}
+
+TEST_F(RegionBatchTest, AFlagSetDuringAReplayCancelsIt) {
+  store({{0, 30}});
+  auto reqs = requests({{ohlc("max"), {timeRange(at(3), at(20) - 1)}}});
+  std::atomic<bool> flag{false};
+  CancellingL1 l1(*l1_, &flag);
+  auto r = evaluateRegions(l1, reqs, opts, &flag);
+  ASSERT_FALSE(r.ok());
+  EXPECT_TRUE(r.status().IsCancelled()) << r.status().ToString();
+}
+
+TEST_F(RegionBatchTest, AStoresOwnCancelledIsThatRequestsFailure) {
+  store({{0, 30}});
+  auto reqs = requests({{ohlc("max"), {timeRange(at(3), at(20) - 1)}}});
+  std::atomic<bool> flag{false};
+  CancellingL1 l1(*l1_, nullptr);
+  l1.storeCancelled = true;
+  auto r = evaluateRegions(l1, reqs, opts, &flag);
+  ASSERT_TRUE(r.ok()) << "not a cancellation: the flag is clear";
+  ASSERT_FALSE((*r)[0].ok());
+  EXPECT_EQ(fillErrorCodeFor((*r)[0].status()), FillErrorCode::Failed);
+}
+
+TEST(ReplaySourceCancel, ASetFlagStopsTheReplayBeforeAnyRow) {
+  ASSERT_TRUE(enterFillProcess().ok());
+  SymbolTable syms, venues;
+  WindowedL1Store l1(syms, venues);
+  l1.windows.push_back(Interval{at(0), at(5)});
+  l1.addTrades(tradesEverySecond(syms, venues, "FILL", at(0), at(5)));
+  ReplaySource::Options o;
+  o.engine.taHistoryMax = 1;
+  ReplaySource src(std::move(o));
+  std::atomic<bool> flag{true};
+  src.setCancel(&flag);
+  Selection sel;
+  sel.symbols = {"FILL"};
+  sel.range   = TimeRange{at(0), at(5)};
+  auto r = src.replay(l1, sel);
+  ASSERT_FALSE(r.ok());
+  EXPECT_TRUE(r.status().IsCancelled());
+  flag = false;
+  auto again = src.replay(l1, sel);
+  ASSERT_TRUE(again.ok()) << again.status().ToString();
+  EXPECT_EQ(again->rows, 300u);
+}

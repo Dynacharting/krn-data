@@ -1,8 +1,10 @@
-// The region evaluator (ENC-1774). Design: krn/data/RegionEvaluator.hpp.
+// The region evaluator (ENC-1774; several trees in one replay, ENC-1897).
+// Design: krn/data/RegionEvaluator.hpp.
 #include "krn/data/RegionEvaluator.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <exception>
 #include <limits>
 #include <optional>
@@ -55,18 +57,29 @@ std::string describe(const engine::FillRefusal& r) {
   return s;
 }
 
-// One replay engine with the tree built on it (§2.4 "How the replay is
-// driven"): a fresh ReplaySource, a WarmupLedger on Deps::warmup, and a
-// Responder whose send callback is the capture point (upstream of the lossy
-// outbox, so the capture is lossless).
+bool cancelled(const std::atomic<bool>* c) {
+  return c != nullptr && c->load(std::memory_order_relaxed);
+}
+
+arrow::Status cancelledStatus() {
+  return arrow::Status::Cancelled("the evaluation was cancelled (a request joined it)");
+}
+
+// One replay engine with one or more trees built on it (§2.4 "How the replay
+// is driven"): a fresh ReplaySource and, per tree, a SLOT holding a
+// WarmupLedger on Deps::warmup and a Responder whose send callback is the
+// capture point (upstream of the lossy outbox, so the capture is lossless).
+// The rows replayed, and so the market plugin's state, are shared; each
+// tree's nodes, ledger and capture are its own.
 class Engine {
 public:
   enum class Warmth { Warm, Cold, Unreported };
 
-  // Every failure is a Status, never an exception out of `evaluateRegion`: a
+  // Every failure is a Status, never an exception out of the evaluator: a
   // second live engine in the process (ReplaySource's claim), a throwing
   // plugin factory or registerWith.
-  static arrow::Result<std::unique_ptr<Engine>> make(const RegionEvaluatorOptions& opts) {
+  static arrow::Result<std::unique_ptr<Engine>> make(const RegionEvaluatorOptions& opts,
+                                                     const std::atomic<bool>* cancel) {
     std::unique_ptr<Engine> e(new Engine(opts));
     try {
       ReplaySource::Options o;
@@ -78,32 +91,35 @@ public:
       return arrow::Status::Invalid("could not build a replay engine: ", ex.what(),
                                     " (one evaluation at a time per process, §2.4 item 3)");
     }
+    e->src_->setCancel(cancel);
     return e;
   }
 
   ~Engine() {
-    for (auto& n : chain_.keepAlive) {
-      if (n) n->shutdown();
-    }
-    if (chain_.head) chain_.head->shutdown();
-    if (responder_) responder_->shutdown();
-    chain_ = tree::BuiltChain{};
-    responder_.reset();
+    for (auto& s : slots_) stop(*s);
+    slots_.clear();
     src_.reset();   // releases the process for the next engine
   }
 
   Engine(const Engine&)            = delete;
   Engine& operator=(const Engine&) = delete;
 
+  // Builds `tree` as the next slot. A failure leaves the engine unusable: the
+  // caller discards it.
   arrow::Status build(const rapidjson::Value& tree) {
-    ledger_ = std::make_shared<engine::WarmupLedger>(cfg_);
+    auto s = std::make_unique<Slot>();
+    s->ledger = std::make_shared<engine::WarmupLedger>(cfg_);
     tree::Deps deps = src_->deps();
-    deps.warmup = ledger_;
-    responder_ = std::make_shared<nodes::Responder>(
-        [this](const server::RequestKey&, const StreamValue& sv) { out_.push_back(sv); },
+    deps.warmup = s->ledger;
+    Slot* raw = s.get();
+    s->responder = std::make_shared<nodes::Responder>(
+        [raw](const server::RequestKey&, const StreamValue& sv) {
+          if (raw->live) raw->out.push_back(sv);
+        },
         server::RequestKey{std::string("region")});
+    slots_.push_back(std::move(s));
     try {
-      chain_ = tree::buildForRequest(tree, deps, responder_);
+      raw->chain = tree::buildForRequest(tree, deps, raw->responder);
     } catch (const std::exception& e) {
       return asRequestError(arrow::Status::Invalid("the tree does not build: ", e.what()));
     }
@@ -111,6 +127,7 @@ public:
   }
 
   // Replays [from, to) of `symbol`'s `kind` rows; a no-op when empty.
+  // Cancelled passes through untouched, so the caller can tell it apart.
   arrow::Status replay(const IL1Store& l1, const std::string& symbol, RecordKind kind,
                        std::int64_t from, std::int64_t to) {
     if (from >= to) return arrow::Status::OK();
@@ -134,8 +151,9 @@ public:
   }
 
   // Called between replays, on this thread: between values (Fillability.hpp).
-  Warmth warmth(std::uint64_t needCount, std::vector<std::string>* unreported) const {
-    const auto s = ledger_->status();
+  Warmth warmth(std::size_t slot, std::uint64_t needCount,
+                std::vector<std::string>* unreported) const {
+    const auto s = slots_[slot]->ledger->status();
     if (!s.unreported.empty()) {
       if (unreported) *unreported = s.unreported;
       return Warmth::Unreported;
@@ -144,23 +162,44 @@ public:
     return Warmth::Warm;
   }
 
-  const std::vector<StreamValue>& captured() const noexcept { return out_; }
+  // Takes a tree out of the replay: its nodes are shut down and it captures
+  // nothing more. The other trees are untouched.
+  void drop(std::size_t slot) { stop(*slots_[slot]); }
+
+  const std::vector<StreamValue>& captured(std::size_t slot) const noexcept {
+    return slots_[slot]->out;
+  }
   std::uint64_t rows() const noexcept { return rows_; }
   // The event time of the last row that reached the engine, if any did.
   std::optional<std::int64_t> lastRowTs() const noexcept { return lastRowTs_; }
 
 private:
+  struct Slot {
+    std::shared_ptr<engine::WarmupLedger> ledger;
+    std::shared_ptr<nodes::Responder>     responder;
+    tree::BuiltChain                      chain;
+    std::vector<StreamValue>              out;
+    bool                                  live = true;
+  };
+
+  static void stop(Slot& s) {
+    if (!s.live) return;
+    s.live = false;
+    for (auto& n : s.chain.keepAlive) {
+      if (n) n->shutdown();
+    }
+    if (s.chain.head) s.chain.head->shutdown();
+    if (s.responder) s.responder->shutdown();
+  }
+
   explicit Engine(const RegionEvaluatorOptions& opts) : cfg_(opts.engine) {}
 
-  util::Config                          cfg_;
-  std::unique_ptr<ReplaySource>         src_;
-  std::shared_ptr<engine::WarmupLedger> ledger_;
-  std::shared_ptr<nodes::Responder>     responder_;
-  tree::BuiltChain                      chain_;
-  std::vector<StreamValue>              out_;
-  std::uint64_t                         rows_   = 0;
-  std::uint64_t                         frames_ = 0;
-  std::optional<std::int64_t>           lastRowTs_;
+  util::Config                       cfg_;
+  std::unique_ptr<ReplaySource>      src_;
+  std::vector<std::unique_ptr<Slot>> slots_;
+  std::uint64_t                      rows_   = 0;
+  std::uint64_t                      frames_ = 0;
+  std::optional<std::int64_t>        lastRowTs_;
 };
 
 // The start of the whole ingested window before `start`, inside `run`: the
@@ -176,6 +215,493 @@ std::int64_t widenOneWindow(std::int64_t start, const Interval& run,
     }
   }
   return best;
+}
+
+// The other keys' ranges, applied to the outputs at the end (D-l: only the
+// event-time key reaches L1). Indexed into RegionResult::keys.
+struct KeyFilter {
+  std::size_t     idx;
+  OutputKeyScalar lo, hi;
+};
+
+// One request's evaluation: steps 1-3 fill it in (`prepare`), the shared
+// replays add to `res.records` and `computed`, and step 7 ends it.
+struct Tree {
+  const rapidjson::Value* tree = nullptr;
+  bool                    done = false;   // `res` or `error` is the answer
+  arrow::Status           error;          // the answer when not OK
+  RegionResult            res;
+
+  std::string            symbol;
+  RecordKind             kind = RecordKind::Trade;
+  std::uint64_t          needCount = 0;   // the walk's warmup.count
+  std::int64_t           span = 0;        // the walk's summed warmup.spanNs
+  std::int64_t           g = 0;           // the event-time grid
+  int                    etIdx = -1;
+  std::int64_t           lo = kMin, hi = kMax;
+  std::vector<KeyFilter> keyFilters;
+
+  bool                       planned = false;   // evLo <= evHi: there is a plan
+  std::int64_t               dataFrom = 0, dataTo = 0;
+  std::vector<ReplaySegment> segments;
+  std::vector<Interval>      runs;        // merged coverage
+  std::vector<Interval>      surviving;   // the recorded windows (whole-window widening)
+  std::vector<Interval>      computed;    // bucket spans computed warm, half-open
+
+  void fail(arrow::Status st) {
+    done  = true;
+    error = std::move(st);
+  }
+  void unfillable(const std::vector<std::string>& unreported) {
+    done = true;
+    res  = RegionResult{};
+    res.unfillable = true;
+    for (const auto& n : unreported) {
+      res.refusals.push_back("node " + n +
+                             ": it declares reportsWarmup but does not report "
+                             "(INode::warmupSatisfied), so its warm-up cannot be judged");
+    }
+  }
+};
+
+// Steps 1-3 for one request: the walk, the keys, the ranges, the plan.
+// Returns non-OK only for Cancelled; every other outcome is on `t`.
+arrow::Status prepare(const IL1Store& l1, const RegionRequest& req,
+                      const RegionEvaluatorOptions& opts, const std::atomic<bool>* cancel,
+                      Tree& t) {
+  t.tree = req.tree;
+  if (!inFillProcess()) {
+    t.fail(arrow::Status::Invalid(
+        "the region evaluator runs only in the krn_fill process: call enterFillProcess() "
+        "first (chart fill SPEC D-e, §2.4 item 3)"));
+    return arrow::Status::OK();
+  }
+  if (req.tree == nullptr || !req.tree->IsObject()) {
+    t.fail(asRequestError(arrow::Status::Invalid("a region request carries no tree object")));
+    return arrow::Status::OK();
+  }
+  const rapidjson::Value& tree = *req.tree;
+  const auto sk = tree.FindMember("streamKey");
+  if (sk == tree.MemberEnd() || !sk->value.IsString() || sk->value.GetStringLength() == 0) {
+    t.fail(asRequestError(arrow::Status::Invalid("the tree names no streamKey")));
+    return arrow::Status::OK();
+  }
+  t.symbol = sk->value.GetString();
+  RegionResult& res = t.res;
+
+  // ---- 2. fillability: the walk, against a registered engine --------------
+  engine::FillAnalysis fa;
+  {
+    // The plugins' computers and providers are what the walk judges, so they
+    // must be registered first: a ReplaySource does exactly that.
+    auto probe = Engine::make(opts, cancel);
+    if (!probe.ok()) {
+      t.fail(probe.status());
+      return arrow::Status::OK();
+    }
+    fa = engine::analyzeFill(tree, opts.engine);
+    try {
+      res.keys = tree::resolveOutputKeys(tree);
+    } catch (const std::exception& e) {
+      if (fa.fillable()) {
+        t.fail(asRequestError(arrow::Status::Invalid("the tree does not build: ", e.what())));
+        return arrow::Status::OK();
+      }
+    }
+  }
+  if (cancelled(cancel)) return cancelledStatus();
+  for (const auto& r : fa.refusals) res.refusals.push_back(describe(r));
+
+  for (std::size_t i = 0; i < res.keys.size(); ++i) {
+    if (res.keys[i].eventTime) t.etIdx = static_cast<int>(i);
+  }
+  if (fa.fillable() && t.etIdx < 0) {
+    res.refusals.push_back(
+        "output: it declares no event-time key, so it cannot be selected from L1 (chart fill "
+        "SPEC D-l)");
+  }
+  L1Sources sources;
+  if (fa.fillable()) {
+    for (const auto& s : fa.l1Sources) {
+      if (s == "trades") {
+        sources.trades = true;
+      } else if (s == "mbo") {
+        sources.mbo = true;
+      } else {
+        res.refusals.push_back("L1 source '" + s +
+                               "': declared by a component, but krn-data's planner knows only "
+                               "'trades' and 'mbo'");
+      }
+    }
+    if (fa.l1Sources.empty()) {
+      res.refusals.push_back(
+          "L1 sources: no component of the tree declares one, so nothing can be selected for "
+          "it (chart fill SPEC D-l, D-i)");
+    }
+  }
+  if (!res.refusals.empty()) {
+    res.unfillable = true;
+    res.keys.clear();
+    t.done = true;
+    return arrow::Status::OK();
+  }
+
+  const OutputKey& et = res.keys[static_cast<std::size_t>(t.etIdx)];
+  if (!et.grid || et.grid->arm != OutputKeyScalar::Arm::Int64 || et.grid->i64 <= 0) {
+    t.fail(asRequestError(arrow::Status::Invalid("the event-time key '", et.name,
+                                                 "' declares no positive int64 grid")));
+    return arrow::Status::OK();
+  }
+  t.g = et.grid->i64;
+  t.needCount = fa.warmup.count;
+
+  // ---- the requested ranges (treaty KeyRange) ------------------------------
+  auto reject = [&t](arrow::Status st) {
+    t.fail(asRequestError(std::move(st)));
+    return arrow::Status::OK();
+  };
+  {
+    std::set<std::string> named;
+    for (const auto& r : req.ranges) {
+      const auto it = std::find_if(res.keys.begin(), res.keys.end(),
+                                   [&](const OutputKey& k) { return k.name == r.key; });
+      if (it == res.keys.end()) {
+        return reject(arrow::Status::Invalid("a range names the key '", r.key,
+                                             "', which the stream does not declare"));
+      }
+      if (!named.insert(r.key).second) {
+        return reject(arrow::Status::Invalid("a range names the key '", r.key, "' twice"));
+      }
+      if (it->kind != OutputKey::Kind::Ordered) {
+        return reject(
+            arrow::Status::Invalid("the key '", r.key, "' is categorical, not rangeable"));
+      }
+      const auto want = it->dtype == OutputKey::Dtype::Int64 ? OutputKeyScalar::Arm::Int64
+                                                             : OutputKeyScalar::Arm::Float64;
+      if (r.lo.arm != want || r.hi.arm != want) {
+        return reject(
+            arrow::Status::Invalid("a bound of the key '", r.key, "' does not match its dtype"));
+      }
+      if (want == OutputKeyScalar::Arm::Float64 &&
+          (!std::isfinite(r.lo.f64) || !std::isfinite(r.hi.f64))) {
+        return reject(arrow::Status::Invalid("a bound of the key '", r.key, "' is not finite"));
+      }
+      const bool inverted = want == OutputKeyScalar::Arm::Int64 ? r.lo.i64 > r.hi.i64
+                                                                : r.lo.f64 > r.hi.f64;
+      if (inverted) {
+        return reject(arrow::Status::Invalid("the range of the key '", r.key, "' has lo > hi"));
+      }
+      if (it->eventTime) {
+        t.lo = r.lo.i64;
+        t.hi = r.hi.i64;
+        continue;
+      }
+      if (it->grid) {
+        const OutputKeyScalar& gr = *it->grid;
+        const bool ok = gr.arm == want && (want == OutputKeyScalar::Arm::Int64
+                                               ? gr.i64 > 0
+                                               : std::isfinite(gr.f64) && gr.f64 > 0.0);
+        if (!ok) {
+          return reject(arrow::Status::Invalid(
+              "the key '", r.key,
+              "' declares a grid that is not a positive finite value of its dtype"));
+        }
+      }
+      t.keyFilters.push_back(
+          KeyFilter{static_cast<std::size_t>(it - res.keys.begin()), r.lo, r.hi});
+    }
+  }
+
+  // ---- 3. the event-time range and the plan --------------------------------
+  auto kind = chooseL1Kind(sources);
+  if (!kind.ok()) {
+    t.fail(kind.status());
+    return arrow::Status::OK();
+  }
+  t.kind = *kind;
+  t.span = std::max<std::int64_t>(0, fa.warmup.spanNs);
+
+  // Where the request left an end unbounded, the data bounds it: what L1 holds.
+  std::int64_t evLo = t.lo;
+  std::int64_t evHi = t.hi;
+  if (t.lo == kMin || t.hi == kMax) {
+    auto all = l1.isComplete(t.symbol, t.kind, TimeRange{kMin, kMax});
+    if (!all.ok()) {
+      t.fail(all.status());
+      return arrow::Status::OK();
+    }
+    const auto runs = mergeIntervals(all->covered);
+    if (runs.empty()) {
+      res.notIngested.push_back(EventTimeRange{t.lo, t.hi});
+      t.done = true;
+      return arrow::Status::OK();
+    }
+    if (t.lo == kMin) evLo = std::max(evLo, runs.front().fromNs);
+    if (t.hi == kMax) evHi = std::min(evHi, runs.back().toNs - 1);
+  }
+  // Keep the bucket arithmetic away from the int64 ends.
+  constexpr std::int64_t kEdge = std::int64_t{1} << 62;
+  constexpr std::int64_t kMaxGrid = std::int64_t{1} << 60;
+  if (evLo <= evHi && (evLo < -kEdge || evHi > kEdge || t.g > kMaxGrid)) {
+    return reject(arrow::Status::Invalid("the event-time range [", evLo, ", ", evHi,
+                                         "] is too close to the int64 bounds to bucket"));
+  }
+  if (evLo > evHi) return arrow::Status::OK();   // nothing to replay: step 7 alone
+
+  t.planned  = true;
+  t.dataFrom = floorTo(evLo, t.g);
+  t.dataTo   = floorTo(evHi, t.g) + t.g;
+  auto c = l1.isComplete(t.symbol, t.kind, TimeRange{satSub(t.dataFrom, t.span), t.dataTo});
+  if (!c.ok()) {
+    t.fail(c.status());
+    return arrow::Status::OK();
+  }
+  PlanRequest pr;
+  pr.symbol       = t.symbol;
+  pr.region       = TimeRange{t.dataFrom, t.dataTo};
+  pr.warmupSpanNs = t.span;
+  pr.sources      = sources;
+  auto plan = planFromCoverage(pr, c->covered);
+  if (!plan.ok()) {
+    t.fail(plan.status());
+    return arrow::Status::OK();
+  }
+  t.segments  = std::move(plan->segments);
+  t.runs      = mergeIntervals(c->covered);
+  t.surviving = c->survivingWindows;
+  return arrow::Status::OK();
+}
+
+// Whether two prepared requests replay the very same rows in the very same
+// calls until their warm-up says otherwise: the same symbol, table, grid,
+// warm-up span, region and coverage give the same plan, segment for segment.
+bool sameReplay(const Tree& a, const Tree& b) {
+  auto sameSegs = [](const std::vector<ReplaySegment>& x, const std::vector<ReplaySegment>& y) {
+    if (x.size() != y.size()) return false;
+    for (std::size_t i = 0; i < x.size(); ++i) {
+      const auto& p = x[i];
+      const auto& q = y[i];
+      if (p.selection.range.fromNs != q.selection.range.fromNs ||
+          p.selection.range.toNs != q.selection.range.toNs || !(p.answers == q.answers)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  return a.symbol == b.symbol && a.kind == b.kind && a.g == b.g && a.span == b.span &&
+         a.dataFrom == b.dataFrom && a.dataTo == b.dataTo && a.runs == b.runs &&
+         a.surviving == b.surviving && sameSegs(a.segments, b.segments);
+}
+
+// The filter (step 6) and the settled span (step 7's input) for one tree,
+// from its capture, after the replay of a segment.
+void collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_t warmFrom,
+             std::int64_t bEnd, std::optional<std::int64_t> lastRow) {
+  RegionResult& res = t.res;
+  const std::int64_t g = t.g;
+  std::optional<std::int64_t> maxKey;
+  std::vector<RegionRecord> kept;
+  for (const StreamValue& sv : captured) {
+    auto key = readOutputKey(res.keys, sv);
+    if (!key.ok()) {
+      t.fail(key.status());
+      return;
+    }
+    const std::int64_t v = (*key)[static_cast<std::size_t>(t.etIdx)].i64;
+    maxKey = maxKey ? std::max(*maxKey, v) : v;
+    if (v < warmFrom || v >= bEnd) continue;   // not computed warm here
+    if (!regionKeepsBucket(v, g, t.lo, t.hi)) continue;   // outside the region
+    const bool inOthers =
+        std::all_of(t.keyFilters.begin(), t.keyFilters.end(), [&](const KeyFilter& f) {
+          return regionKeepsKey(res.keys[f.idx], (*key)[f.idx], f.lo, f.hi);
+        });
+    if (!inOthers) continue;   // outside another key's range
+    kept.push_back(RegionRecord{std::move(*key), sv});
+  }
+  for (auto& r : kept) res.records.push_back(std::move(r));
+  // SETTLED: a bucket is computed when every input it depends on was
+  // ingested (treaty RegionEnd.not_ingested), and the value that hands
+  // it on is one of them. A bucket [b, b + g) is settled when the
+  // stream has emitted at or after it (its key, or a later one), or
+  // when a ROW at or after b + g + span reached the engine (every
+  // window's hand-on has had its later value; a replayed range with no
+  // rows hands nothing on, so the range alone settles nothing). Past
+  // both, at the end of the data in a run, a bucket that emitted
+  // nothing may only not have been handed on: no data, not empty.
+  std::int64_t settledEnd = warmFrom;
+  if (maxKey) settledEnd = std::max(settledEnd, *maxKey + g);
+  if (lastRow) settledEnd = std::max(settledEnd, floorTo(satSub(*lastRow, t.span), g));
+  settledEnd = std::min(settledEnd, bEnd);
+  if (settledEnd > warmFrom) t.computed.push_back(Interval{warmFrom, settledEnd});
+}
+
+// Trees that replay one segment together from one start.
+struct Group {
+  std::vector<Tree*> members;
+  std::int64_t       start = 0;
+};
+
+// Steps 4-6 for one segment of a group, in ONE engine. Each tree makes
+// exactly the replay calls it would make alone (the header's SHARED REPLAY):
+// when their warm-up verdicts differ, the trees that would go on with this
+// engine do, and the rest are queued on `work` to start again in a fresh
+// engine, as each would alone. Returns non-OK only for Cancelled.
+arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
+                       const std::atomic<bool>* cancel, std::size_t segIdx, Group grp,
+                       std::deque<Group>& work) {
+  if (cancelled(cancel)) return cancelledStatus();
+  Tree& t0 = *grp.members.front();
+  const ReplaySegment& seg = t0.segments[segIdx];
+  const std::int64_t g    = t0.g;
+  const std::int64_t span = t0.span;
+  const std::int64_t b0   = ceilTo(seg.answers.fromNs, g);
+  const std::int64_t bEnd = floorTo(seg.answers.toNs, g);
+  const std::int64_t start = grp.start;
+  auto failAll = [&](const std::vector<Tree*>& ts, const arrow::Status& st) {
+    for (Tree* t : ts) t->fail(st);
+    return arrow::Status::OK();
+  };
+  const auto runIt = std::find_if(t0.runs.begin(), t0.runs.end(), [&](const Interval& r) {
+    return r.fromNs <= seg.selection.range.fromNs && seg.selection.range.toNs <= r.toNs;
+  });
+  if (runIt == t0.runs.end()) {
+    return failAll(grp.members,
+                   arrow::Status::Invalid("a planned segment lies in no run of coverage"));
+  }
+  const Interval run = *runIt;
+
+  auto made = Engine::make(opts, cancel);
+  if (!made.ok()) return failAll(grp.members, made.status());
+  std::unique_ptr<Engine> eng = std::move(*made);
+  for (std::size_t i = 0; i < grp.members.size(); ++i) {
+    const arrow::Status st = eng->build(*grp.members[i]->tree);
+    if (!st.ok()) {
+      // That tree alone fails; the rest start again without it.
+      grp.members[i]->fail(st);
+      eng.reset();
+      Group rest{{}, start};
+      for (std::size_t j = 0; j < grp.members.size(); ++j) {
+        if (j != i) rest.members.push_back(grp.members[j]);
+      }
+      if (!rest.members.empty()) work.push_front(std::move(rest));
+      return arrow::Status::OK();
+    }
+  }
+  for (Tree* t : grp.members) ++t->res.stats.engines;
+
+  // `slot` indexes grp.members and the engine's slots alike.
+  std::vector<std::size_t> live(grp.members.size());
+  for (std::size_t i = 0; i < live.size(); ++i) live[i] = i;
+  auto members = [&](const std::vector<std::size_t>& slots) {
+    std::vector<Tree*> out;
+    for (std::size_t s : slots) out.push_back(grp.members[s]);
+    return out;
+  };
+  // Sorts `slots` by warmth; drops (and answers) the unreported.
+  auto judge = [&](const std::vector<std::size_t>& slots, std::vector<std::size_t>& warm,
+                   std::vector<std::size_t>& cold) {
+    for (std::size_t s : slots) {
+      std::vector<std::string> unreported;
+      const auto w = eng->warmth(s, grp.members[s]->needCount, &unreported);
+      if (w == Engine::Warmth::Unreported) {
+        grp.members[s]->unfillable(unreported);
+        eng->drop(s);
+      } else if (w == Engine::Warmth::Warm) {
+        warm.push_back(s);
+      } else {
+        cold.push_back(s);
+      }
+    }
+  };
+  auto again = [&](const std::vector<std::size_t>& slots, std::int64_t from) {
+    for (std::size_t s : slots) eng->drop(s);
+    work.push_back(Group{members(slots), from});
+  };
+
+  arrow::Status st = eng->replay(l1, t0.symbol, t0.kind, start, b0);
+  if (st.IsCancelled() && cancelled(cancel)) return st;
+  if (!st.ok()) return failAll(members(live), st);
+  std::int64_t at = std::max(start, b0);
+  std::vector<std::size_t> warm, cold;
+  judge(live, warm, cold);
+  std::int64_t warmFrom = b0;
+
+  if (!cold.empty()) {
+    const std::int64_t wider = widenOneWindow(start, run, t0.surviving);
+    if (wider < start) {
+      // Each cold tree would widen alone: a fresh engine from `wider`.
+      for (std::size_t s : cold) {
+        ++grp.members[s]->res.stats.widenings;
+        grp.members[s]->res.stats.rows += eng->rows();
+      }
+      again(cold, wider);
+    } else if (!warm.empty()) {
+      // The data ran out for the cold ones, but this engine goes on with
+      // the warm ones' tail. The cold ones start again from the same start
+      // in their own engine and take the bucket-at-a-time path there.
+      again(cold, start);
+    } else {
+      // The data ran out before any tree warmed: a bucket at a time, and
+      // every bucket before a tree's first warm boundary is no data (D-p).
+      std::vector<std::size_t> pending = cold;
+      for (std::int64_t b = b0; b < bEnd && !pending.empty(); b += g) {
+        st = eng->replay(l1, t0.symbol, t0.kind, b, b + g);
+        if (st.IsCancelled() && cancelled(cancel)) return st;
+        if (!st.ok()) return failAll(members(pending), st);
+        at = b + g;
+        std::vector<std::size_t> nowWarm, still;
+        judge(pending, nowWarm, still);
+        if (!nowWarm.empty()) {
+          // These go on with this engine from b + g; any still cold would
+          // read the next bucket on its own, so it starts again alone.
+          if (!still.empty()) again(still, start);
+          warm     = std::move(nowWarm);
+          warmFrom = b + g;
+          pending.clear();
+          break;
+        }
+        pending = std::move(still);
+      }
+      for (std::size_t s : pending) grp.members[s]->res.stats.rows += eng->rows();
+    }
+  }
+  if (warm.empty()) return arrow::Status::OK();
+
+  if (warmFrom < bEnd) {
+    // A window hands a bucket on when a later value arrives, and a
+    // bucket's value can travel through every window of the tree before
+    // it reaches the output. So the replay goes on past the last bucket
+    // by the tree's summed window span (D-p's own depth) and one bucket
+    // more, inside the run, in one read.
+    const std::int64_t tailEnd = std::min(run.toNs, satAdd(satAdd(bEnd, span), g));
+    st = eng->replay(l1, t0.symbol, t0.kind, at, std::max(bEnd, tailEnd));
+    if (st.IsCancelled() && cancelled(cancel)) return st;
+    if (!st.ok()) return failAll(members(warm), st);
+    for (std::size_t s : warm) {
+      collect(*grp.members[s], eng->captured(s), warmFrom, bEnd, eng->lastRowTs());
+    }
+  }
+  for (std::size_t s : warm) grp.members[s]->res.stats.rows += eng->rows();
+  return arrow::Status::OK();
+}
+
+// Step 7: [lo, hi] minus the computed bucket spans.
+void finish(Tree& t) {
+  RegionResult& res = t.res;
+  auto& computed = t.computed;
+  std::sort(computed.begin(), computed.end(),
+            [](const Interval& a, const Interval& b) { return a.fromNs < b.fromNs; });
+  std::int64_t cursor = t.lo;
+  bool done = false;
+  for (const Interval& s : computed) {
+    if (s.fromNs > cursor) {
+      const std::int64_t end = std::min(t.hi, s.fromNs - 1);
+      if (cursor <= end) res.notIngested.push_back(EventTimeRange{cursor, end});
+    }
+    if (s.toNs > t.hi) { done = true; break; }   // s.toNs - 1 >= hi: the rest is computed
+    cursor = std::max(cursor, s.toNs);
+  }
+  if (!done && cursor <= t.hi) res.notIngested.push_back(EventTimeRange{cursor, t.hi});
 }
 
 }  // namespace
@@ -228,302 +754,66 @@ arrow::Result<std::vector<OutputKeyScalar>> readOutputKey(const std::vector<Outp
   return out;
 }
 
+arrow::Result<std::vector<arrow::Result<RegionResult>>> evaluateRegions(
+    const IL1Store& l1, const std::vector<RegionRequest>& reqs,
+    const RegionEvaluatorOptions& opts, const std::atomic<bool>* cancel) {
+  std::vector<Tree> trees(reqs.size());
+  for (std::size_t i = 0; i < reqs.size(); ++i) {
+    ARROW_RETURN_NOT_OK(prepare(l1, reqs[i], opts, cancel, trees[i]));
+  }
+
+  // Cohorts: requests that replay the same rows, in request order.
+  std::vector<std::vector<Tree*>> cohorts;
+  for (Tree& t : trees) {
+    if (t.done || !t.planned) continue;
+    auto it = std::find_if(cohorts.begin(), cohorts.end(),
+                           [&](const std::vector<Tree*>& c) { return sameReplay(*c.front(), t); });
+    if (it == cohorts.end()) {
+      cohorts.push_back({&t});
+    } else {
+      it->push_back(&t);
+    }
+  }
+
+  // ---- 4-6. each segment, every tree of a cohort in one engine -------------
+  for (const auto& cohort : cohorts) {
+    const Tree& t0 = *cohort.front();
+    for (std::size_t s = 0; s < t0.segments.size(); ++s) {
+      const ReplaySegment& seg = t0.segments[s];
+      if (ceilTo(seg.answers.fromNs, t0.g) >= floorTo(seg.answers.toNs, t0.g)) {
+        continue;   // no whole bucket inside this run
+      }
+      Group first{{}, seg.selection.range.fromNs};
+      for (Tree* t : cohort) {
+        if (!t->done) first.members.push_back(t);
+      }
+      if (first.members.empty()) break;
+      std::deque<Group> work{std::move(first)};
+      while (!work.empty()) {
+        Group grp = std::move(work.front());
+        work.pop_front();
+        ARROW_RETURN_NOT_OK(runGroup(l1, opts, cancel, s, std::move(grp), work));
+      }
+    }
+  }
+
+  std::vector<arrow::Result<RegionResult>> out;
+  out.reserve(trees.size());
+  for (Tree& t : trees) {
+    if (!t.error.ok()) {
+      out.emplace_back(t.error);
+      continue;
+    }
+    if (!t.done) finish(t);
+    out.emplace_back(std::move(t.res));
+  }
+  return out;
+}
+
 arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionRequest& req,
                                            const RegionEvaluatorOptions& opts) {
-  if (!inFillProcess()) {
-    return arrow::Status::Invalid(
-        "the region evaluator runs only in the krn_fill process: call enterFillProcess() "
-        "first (chart fill SPEC D-e, §2.4 item 3)");
-  }
-  if (req.tree == nullptr || !req.tree->IsObject()) {
-    return asRequestError(arrow::Status::Invalid("a region request carries no tree object"));
-  }
-  const rapidjson::Value& tree = *req.tree;
-  const auto sk = tree.FindMember("streamKey");
-  if (sk == tree.MemberEnd() || !sk->value.IsString() || sk->value.GetStringLength() == 0) {
-    return asRequestError(arrow::Status::Invalid("the tree names no streamKey"));
-  }
-  const std::string symbol = sk->value.GetString();
-
-  RegionResult res;
-
-  // ---- 2. fillability: the walk, against a registered engine --------------
-  engine::FillAnalysis fa;
-  {
-    // The plugins' computers and providers are what the walk judges, so they
-    // must be registered first: a ReplaySource does exactly that.
-    ARROW_ASSIGN_OR_RAISE(auto probe, Engine::make(opts));
-    fa = engine::analyzeFill(tree, opts.engine);
-    try {
-      res.keys = tree::resolveOutputKeys(tree);
-    } catch (const std::exception& e) {
-      if (fa.fillable()) return asRequestError(arrow::Status::Invalid("the tree does not build: ", e.what()));
-    }
-  }
-  for (const auto& r : fa.refusals) res.refusals.push_back(describe(r));
-
-  int etIdx = -1;
-  for (std::size_t i = 0; i < res.keys.size(); ++i) {
-    if (res.keys[i].eventTime) etIdx = static_cast<int>(i);
-  }
-  if (fa.fillable() && etIdx < 0) {
-    res.refusals.push_back(
-        "output: it declares no event-time key, so it cannot be selected from L1 (chart fill "
-        "SPEC D-l)");
-  }
-  L1Sources sources;
-  if (fa.fillable()) {
-    for (const auto& s : fa.l1Sources) {
-      if (s == "trades") {
-        sources.trades = true;
-      } else if (s == "mbo") {
-        sources.mbo = true;
-      } else {
-        res.refusals.push_back("L1 source '" + s +
-                               "': declared by a component, but krn-data's planner knows only "
-                               "'trades' and 'mbo'");
-      }
-    }
-    if (fa.l1Sources.empty()) {
-      res.refusals.push_back(
-          "L1 sources: no component of the tree declares one, so nothing can be selected for "
-          "it (chart fill SPEC D-l, D-i)");
-    }
-  }
-  if (!res.refusals.empty()) {
-    res.unfillable = true;
-    res.keys.clear();
-    return res;
-  }
-
-  const OutputKey& et = res.keys[static_cast<std::size_t>(etIdx)];
-  if (!et.grid || et.grid->arm != OutputKeyScalar::Arm::Int64 || et.grid->i64 <= 0) {
-    return asRequestError(arrow::Status::Invalid("the event-time key '", et.name,
-                                  "' declares no positive int64 grid"));
-  }
-  const std::int64_t g = et.grid->i64;
-
-  // ---- the requested ranges (treaty KeyRange) ------------------------------
-  std::int64_t lo = kMin;
-  std::int64_t hi = kMax;
-  // The other keys' ranges, applied to the outputs at the end (D-l: only the
-  // event-time key reaches L1). Indexed into res.keys.
-  struct KeyFilter {
-    std::size_t     idx;
-    OutputKeyScalar lo, hi;
-  };
-  std::vector<KeyFilter> keyFilters;
-  {
-    std::set<std::string> named;
-    for (const auto& r : req.ranges) {
-      const auto it = std::find_if(res.keys.begin(), res.keys.end(),
-                                   [&](const OutputKey& k) { return k.name == r.key; });
-      if (it == res.keys.end()) {
-        return asRequestError(arrow::Status::Invalid("a range names the key '", r.key,
-                                      "', which the stream does not declare"));
-      }
-      if (!named.insert(r.key).second) {
-        return asRequestError(arrow::Status::Invalid("a range names the key '", r.key, "' twice"));
-      }
-      if (it->kind != OutputKey::Kind::Ordered) {
-        return asRequestError(arrow::Status::Invalid("the key '", r.key, "' is categorical, not rangeable"));
-      }
-      const auto want = it->dtype == OutputKey::Dtype::Int64 ? OutputKeyScalar::Arm::Int64
-                                                             : OutputKeyScalar::Arm::Float64;
-      if (r.lo.arm != want || r.hi.arm != want) {
-        return asRequestError(arrow::Status::Invalid("a bound of the key '", r.key,
-                                      "' does not match its dtype"));
-      }
-      if (want == OutputKeyScalar::Arm::Float64 &&
-          (!std::isfinite(r.lo.f64) || !std::isfinite(r.hi.f64))) {
-        return asRequestError(arrow::Status::Invalid("a bound of the key '", r.key, "' is not finite"));
-      }
-      const bool inverted = want == OutputKeyScalar::Arm::Int64 ? r.lo.i64 > r.hi.i64
-                                                                : r.lo.f64 > r.hi.f64;
-      if (inverted) return asRequestError(arrow::Status::Invalid("the range of the key '", r.key, "' has lo > hi"));
-      if (it->eventTime) {
-        lo = r.lo.i64;
-        hi = r.hi.i64;
-        continue;
-      }
-      if (it->grid) {
-        const OutputKeyScalar& gr = *it->grid;
-        const bool ok = gr.arm == want && (want == OutputKeyScalar::Arm::Int64
-                                               ? gr.i64 > 0
-                                               : std::isfinite(gr.f64) && gr.f64 > 0.0);
-        if (!ok) {
-          return asRequestError(arrow::Status::Invalid(
-              "the key '", r.key,
-              "' declares a grid that is not a positive finite value of its dtype"));
-        }
-      }
-      keyFilters.push_back(
-          KeyFilter{static_cast<std::size_t>(it - res.keys.begin()), r.lo, r.hi});
-    }
-  }
-
-  // ---- 3. the event-time range and the plan --------------------------------
-  ARROW_ASSIGN_OR_RAISE(const RecordKind kind, chooseL1Kind(sources));
-  const std::int64_t span = std::max<std::int64_t>(0, fa.warmup.spanNs);
-
-  // Where the request left an end unbounded, the data bounds it: what L1 holds.
-  std::int64_t evLo = lo;
-  std::int64_t evHi = hi;
-  if (lo == kMin || hi == kMax) {
-    ARROW_ASSIGN_OR_RAISE(const Completeness all,
-                          l1.isComplete(symbol, kind, TimeRange{kMin, kMax}));
-    const auto runs = mergeIntervals(all.covered);
-    if (runs.empty()) {
-      res.notIngested.push_back(EventTimeRange{lo, hi});
-      return res;
-    }
-    if (lo == kMin) evLo = std::max(evLo, runs.front().fromNs);
-    if (hi == kMax) evHi = std::min(evHi, runs.back().toNs - 1);
-  }
-  // Keep the bucket arithmetic away from the int64 ends.
-  constexpr std::int64_t kEdge = std::int64_t{1} << 62;
-  constexpr std::int64_t kMaxGrid = std::int64_t{1} << 60;
-  if (evLo <= evHi && (evLo < -kEdge || evHi > kEdge || g > kMaxGrid)) {
-    return asRequestError(arrow::Status::Invalid("the event-time range [", evLo, ", ", evHi,
-                                  "] is too close to the int64 bounds to bucket"));
-  }
-
-  std::vector<Interval> computed;   // bucket spans computed warm, half-open
-  if (evLo <= evHi) {
-    const std::int64_t dataFrom = floorTo(evLo, g);
-    const std::int64_t dataTo   = floorTo(evHi, g) + g;
-
-    ARROW_ASSIGN_OR_RAISE(
-        const Completeness c,
-        l1.isComplete(symbol, kind, TimeRange{satSub(dataFrom, span), dataTo}));
-    PlanRequest pr;
-    pr.symbol       = symbol;
-    pr.region       = TimeRange{dataFrom, dataTo};
-    pr.warmupSpanNs = span;
-    pr.sources      = sources;
-    ARROW_ASSIGN_OR_RAISE(const L1Plan plan, planFromCoverage(pr, c.covered));
-    const std::vector<Interval> runs = mergeIntervals(c.covered);
-
-    // ---- 4-6. each segment, in a fresh engine ------------------------------
-    for (const ReplaySegment& seg : plan.segments) {
-      const std::int64_t b0   = ceilTo(seg.answers.fromNs, g);
-      const std::int64_t bEnd = floorTo(seg.answers.toNs, g);
-      if (b0 >= bEnd) continue;   // no whole bucket inside this run
-      const auto runIt = std::find_if(runs.begin(), runs.end(), [&](const Interval& r) {
-        return r.fromNs <= seg.selection.range.fromNs && seg.selection.range.toNs <= r.toNs;
-      });
-      if (runIt == runs.end()) {
-        return arrow::Status::Invalid("a planned segment lies in no run of coverage");
-      }
-      const Interval run = *runIt;
-
-      std::int64_t start = seg.selection.range.fromNs;
-      std::unique_ptr<Engine> eng;
-      std::int64_t at = start;
-      std::optional<std::int64_t> warmFrom;
-      std::vector<std::string> unreported;
-      bool unfillable = false;
-
-      for (;;) {
-        eng.reset();   // one engine per process: release before building the next
-        ARROW_ASSIGN_OR_RAISE(eng, Engine::make(opts));
-        ++res.stats.engines;
-        ARROW_RETURN_NOT_OK(eng->build(tree));
-        ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, start, b0));
-        at = std::max(start, b0);
-        const auto w = eng->warmth(fa.warmup.count, &unreported);
-        if (w == Engine::Warmth::Unreported) { unfillable = true; break; }
-        if (w == Engine::Warmth::Warm) { warmFrom = b0; break; }
-        const std::int64_t wider = widenOneWindow(start, run, c.survivingWindows);
-        if (wider < start) {
-          ++res.stats.widenings;
-          res.stats.rows += eng->rows();
-          start = wider;
-          continue;
-        }
-        // The data ran out before the tree warmed: a bucket at a time, and
-        // every bucket before the first warm boundary is no data (D-p).
-        for (std::int64_t b = b0; b < bEnd; b += g) {
-          ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, b, b + g));
-          at = b + g;
-          const auto wb = eng->warmth(fa.warmup.count, &unreported);
-          if (wb == Engine::Warmth::Unreported) { unfillable = true; break; }
-          if (wb == Engine::Warmth::Warm) { warmFrom = b + g; break; }
-        }
-        break;
-      }
-      if (unfillable) {
-        res = RegionResult{};
-        res.unfillable = true;
-        for (const auto& n : unreported) {
-          res.refusals.push_back("node " + n +
-                                 ": it declares reportsWarmup but does not report "
-                                 "(INode::warmupSatisfied), so its warm-up cannot be judged");
-        }
-        return res;
-      }
-
-      if (warmFrom && *warmFrom < bEnd) {
-        // A window hands a bucket on when a later value arrives, and a
-        // bucket's value can travel through every window of the tree before
-        // it reaches the output. So the replay goes on past the last bucket
-        // by the tree's summed window span (D-p's own depth) and one bucket
-        // more, inside the run, in one read.
-        const std::int64_t tailEnd = std::min(run.toNs, satAdd(satAdd(bEnd, span), g));
-        ARROW_RETURN_NOT_OK(eng->replay(l1, symbol, kind, at, std::max(bEnd, tailEnd)));
-        at = std::max({at, bEnd, tailEnd});
-
-        // ---- the filter ----------------------------------------------------
-        std::optional<std::int64_t> maxKey;
-        for (const StreamValue& sv : eng->captured()) {
-          ARROW_ASSIGN_OR_RAISE(auto key, readOutputKey(res.keys, sv));
-          const std::int64_t v = key[static_cast<std::size_t>(etIdx)].i64;
-          maxKey = maxKey ? std::max(*maxKey, v) : v;
-          if (v < *warmFrom || v >= bEnd) continue;   // not computed warm here
-          if (!regionKeepsBucket(v, g, lo, hi)) continue;   // outside the region
-          const bool inOthers =
-              std::all_of(keyFilters.begin(), keyFilters.end(), [&](const KeyFilter& f) {
-                return regionKeepsKey(res.keys[f.idx], key[f.idx], f.lo, f.hi);
-              });
-          if (!inOthers) continue;   // outside another key's range
-          res.records.push_back(RegionRecord{std::move(key), sv});
-        }
-        // SETTLED: a bucket is computed when every input it depends on was
-        // ingested (treaty RegionEnd.not_ingested), and the value that hands
-        // it on is one of them. A bucket [b, b + g) is settled when the
-        // stream has emitted at or after it (its key, or a later one), or
-        // when a ROW at or after b + g + span reached the engine (every
-        // window's hand-on has had its later value; a replayed range with no
-        // rows hands nothing on, so the range alone settles nothing). Past
-        // both, at the end of the data in a run, a bucket that emitted
-        // nothing may only not have been handed on: no data, not empty.
-        std::int64_t settledEnd = *warmFrom;
-        if (maxKey) settledEnd = std::max(settledEnd, *maxKey + g);
-        if (auto last = eng->lastRowTs()) {
-          settledEnd = std::max(settledEnd, floorTo(satSub(*last, span), g));
-        }
-        settledEnd = std::min(settledEnd, bEnd);
-        if (settledEnd > *warmFrom) computed.push_back(Interval{*warmFrom, settledEnd});
-      }
-      res.stats.rows += eng->rows();
-    }
-  }
-
-  // ---- 7. not ingested: [lo, hi] minus the computed bucket spans ------------
-  std::sort(computed.begin(), computed.end(),
-            [](const Interval& a, const Interval& b) { return a.fromNs < b.fromNs; });
-  std::int64_t cursor = lo;
-  bool done = false;
-  for (const Interval& s : computed) {
-    if (s.fromNs > cursor) {
-      const std::int64_t end = std::min(hi, s.fromNs - 1);
-      if (cursor <= end) res.notIngested.push_back(EventTimeRange{cursor, end});
-    }
-    if (s.toNs > hi) { done = true; break; }   // s.toNs - 1 >= hi: the rest is computed
-    cursor = std::max(cursor, s.toNs);
-  }
-  if (!done && cursor <= hi) res.notIngested.push_back(EventTimeRange{cursor, hi});
-  return res;
+  ARROW_ASSIGN_OR_RAISE(auto all, evaluateRegions(l1, {req}, opts));
+  return std::move(all.front());
 }
 
 arrow::Status asRequestError(arrow::Status s) {
