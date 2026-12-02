@@ -146,8 +146,9 @@ inline std::vector<TickRecord> tradesEverySecond(SymbolTable& syms, SymbolTable&
 //                    (an (H)-shaped second key) and stamps its value on the
 //                    ENC-1834 carrier: the input value floored to the tick.
 //   FillTestUnpriced declares the same `price` key and never stamps it.
-//   FillTestColdFirst {periodMs, warmValues}: as FillTestBucket, but its first
-//                    `warmValues` outputs are COLD (StreamValue::warm, ENC-1839)
+//   FillTestColdFirst {periodMs, warmValues, coldFrom}: as FillTestBucket, but
+//                    its outputs after the first `coldFrom` (default 0) and
+//                    before the `warmValues`-th are COLD (StreamValue::warm, ENC-1839)
 //                    and it neither reports nor declares any history, so the
 //                    ledger and the planned count never see it: only the bit
 //                    on its outputs says those buckets are cold (ENC-1901).
@@ -156,16 +157,16 @@ public:
   enum class Price { None, Stamped, Declared };
 
   FillTestBucketNode(std::int64_t periodMs, std::uint64_t warmValues, bool silent, Price price,
-                     double tick, std::shared_ptr<INode> down)
-      : periodMs_(periodMs), warm_(warmValues), silent_(silent), price_(price), tick_(tick),
-        down_(std::move(down)) {}
+                     double tick, std::shared_ptr<INode> down, std::uint64_t coldFrom = 0)
+      : periodMs_(periodMs), warm_(warmValues), coldFrom_(coldFrom), silent_(silent),
+        price_(price), tick_(tick), down_(std::move(down)) {}
 
   void onValue(const StreamValue& sv) override {
     // ENC-1839: a history node counts only warm inputs, and emits cold until
     // its declared history was built from them (FillDeclaration::tracksWarmth).
     if (sv.warm) ++seen_;
     StreamValue o = sv;
-    o.warm = sv.warm && seen_ >= warm_;
+    o.warm = sv.warm && (seen_ <= coldFrom_ || seen_ >= warm_);
     o.keys.clear();   // a bucketing node starts a fresh key set (StreamValue.hpp)
     std::int64_t ms = sv.eventTimeNs / 1'000'000;
     std::int64_t q = ms / periodMs_;
@@ -188,6 +189,7 @@ public:
 private:
   std::int64_t           periodMs_;
   std::uint64_t          warm_;
+  std::uint64_t          coldFrom_;   // outputs coldFrom_+1 .. warm_-1 are cold
   bool                   silent_;
   Price                  price_;
   double                 tick_;
@@ -205,6 +207,9 @@ inline void registerFillTestNodeTypes() {
   auto tick = [](const rapidjson::Value& s) -> double {
     return s.HasMember("tick") ? s["tick"].GetDouble() : 0.25;
   };
+  auto coldFrom = [](const rapidjson::Value& s) -> std::uint64_t {
+    return s.HasMember("coldFrom") ? s["coldFrom"].GetUint64() : 0;
+  };
   using Price = FillTestBucketNode::Price;
   for (const char* t : {"FillTestBucket", "FillTestSilent", "FillTestPriced", "FillTestUnpriced",
                         "FillTestColdFirst"}) {
@@ -218,7 +223,8 @@ inline void registerFillTestNodeTypes() {
         t, [=](const rapidjson::Value& spec, const std::string&, const tree::Deps&,
                std::shared_ptr<INode> down) -> std::shared_ptr<INode> {
           return std::make_shared<FillTestBucketNode>(period(spec), warm(spec), silent, price,
-                                                      tick(spec), std::move(down));
+                                                      tick(spec), std::move(down),
+                                                      coldFirst ? coldFrom(spec) : 0);
         });
     engine::NodeTypeRegistry::declareFill(
         t, coldFirst ? engine::FillDeclaration::replayableWith()

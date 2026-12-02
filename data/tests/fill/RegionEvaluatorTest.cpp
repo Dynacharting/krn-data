@@ -313,9 +313,9 @@ TEST_F(RegionEvaluatorTest, AReportingNodeColdToTheRunStartAnswersPerBucket) {
 // Only the bit can see these buckets: FillTestColdFirst emits its first
 // `warmValues` outputs cold and neither reports nor declares history, so the
 // ledger at the lower edge is satisfied as soon as the planned record count is.
-std::string coldFirst(std::uint64_t n) {
+std::string coldFirst(std::uint64_t n, std::uint64_t from = 0) {
   return R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":)" +
-         std::to_string(n) + "}]}";
+         std::to_string(n) + R"(,"coldFrom":)" + std::to_string(from) + "}]}";
 }
 
 TEST_F(RegionEvaluatorTest, AColdRegionBucketWidensByAWholeWindowUntilWarm) {
@@ -364,6 +364,19 @@ TEST_F(RegionEvaluatorTest, AColdBucketInsideTheRegionSplitsTheComputedSpan) {
   EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(5), at(7) - 1}));
 }
 
+TEST_F(RegionEvaluatorTest, ColdBucketsBetweenWarmOnesAreCutOutOfTheComputedSpan) {
+  // Values 301..399 cold: minutes 5 and 6 (values 301..420) hold cold
+  // outputs, minutes 3, 4, 7 and 8 do not. Widened to the run's start, they
+  // stay cold: one marker exactly over them, records on both sides.
+  store({{0, 10}});
+  auto r = eval(coldFirst(400, 300), {time(at(3), at(9) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{3, 4, 7, 8}));
+  for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(5), at(7) - 1}));
+}
+
 // The default 1-minute OHLC shape of the ENC-1792 demo (window, then Pack on
 // bucket close). With no record in the minute before the region, the window's
 // first bucket would be the region's first: the ledger's planned record count
@@ -404,6 +417,9 @@ TEST_F(RegionEvaluatorTest, TheDemoOhlcShapeWidenedEqualsAllTheHistory) {
 TEST_F(RegionEvaluatorTest, TheDemoOhlcShapeColdToTheRunStartIsNotIngested) {
   // Recorded [0, 30m) but no trade before 20m: minute 20 is the window's
   // first bucket however far back the replay starts. No data, not empty.
+  // (An end-to-end check of the demo shape: the ledger's planned record count
+  // already answers minute 20 here, and the bit agrees; the coldFirst tests
+  // above are the ones only the bit can pass.)
   WindowedL1Store& s = store({});
   s.windows = {Interval{at(0), at(30)}};
   s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(20), at(30)));
