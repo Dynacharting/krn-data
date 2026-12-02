@@ -20,6 +20,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -256,18 +257,23 @@ TEST_F(RegionEvaluatorTest, ABucketBeforeADataGapClosesOnTheNextTradeWhateverThe
   gapStore();
   auto wide = eval(windowMax(), {time(at(9), at(95) - 1)});
   ASSERT_TRUE(wide.ok()) << wide.status().ToString();
-  EXPECT_EQ(minutes(*wide), (std::set<std::int64_t>{9, 10, 11, 91, 92, 93, 94}));
-  // Minute 90 has no warm-up after the quiet window... it does: the run is
-  // one, so minute 90 is warm too, and it is answered.
+  EXPECT_EQ(minutes(*wide), (std::set<std::int64_t>{9, 10, 11, 90, 91, 92, 93, 94}));
   EXPECT_TRUE(wide->notIngested.empty());
 
-  // The narrow buckets are byte-for-byte the wide ones.
-  std::vector<std::pair<std::int64_t, std::string>> a, b;
-  for (const auto& r : narrow->records) a.emplace_back(r.key[0].i64, r.value.toJson());
-  for (const auto& r : wide->records) {
-    if (r.key[0].i64 < at(15)) b.emplace_back(r.key[0].i64, r.value.toJson());
+  // The narrow answer is exactly the wide one's records below 15m: value,
+  // event time and the watermark the Responder stamped.
+  using Rec = std::tuple<std::int64_t, ArgType, std::int64_t, std::int64_t>;
+  std::vector<Rec> a, b;
+  for (const auto& r : narrow->records) {
+    a.emplace_back(r.key[0].i64, r.value.value, r.value.eventTimeNs, r.value.watermarkNs);
   }
-  EXPECT_EQ(a, b);
+  for (const auto& r : wide->records) {
+    if (r.key[0].i64 < at(15)) {
+      b.emplace_back(r.key[0].i64, r.value.value, r.value.eventTimeNs, r.value.watermarkNs);
+    }
+  }
+  ASSERT_EQ(a.size(), 3u);
+  EXPECT_TRUE(a == b);
 }
 
 TEST_F(RegionEvaluatorTest, ARegionWithNoIngestedDataIsAllNotIngested) {
