@@ -177,69 +177,21 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// ReplaySource
+// ReplaySource — BUILT, in krn/data/ReplaySource.hpp (ENC-1773)
 // ---------------------------------------------------------------------------
-
-// History only, over a closed window, then finished(). No live subscription.
-// For backtests and for the replay half of the parity test.
 //
-// DETERMINISM CONTRACT (docs/data-layer.md C6). Byte-identical output requires
-// all three, and run() ASSERTS the first two rather than documenting them:
-//   1. single-threaded ingress — the ENC-1005 precondition Dispatcher.hpp
-//      states and does not enforce;
-//   2. threadPoolSize == 1;
-//   3. ThreadPool::drain() before run() returns — the deterministic barrier
-//      ENC-1340 established. A sleep is not a barrier, it is a wider window.
-//
-// It does NOT promise determinism for a DAG containing a pull node that is not
-// adjacent to a clock hop: ENC-1335 binds the sample to the clock only at the
-// two adjacency points, and deeper placements keep execution-time sampling by
-// design. docs C10 / Q5.
-class ReplaySource final : public ISource {
-public:
-  struct Config {
-    // The SAME JSON node graph TreeBuilder consumes. Passed to data::Planner,
-    // which derives symbols, columns, record kinds, shards AND THE WARM-UP
-    // DEPTH from it (docs §5.1). There is deliberately no `lookbackNs` here:
-    // a human setting warm-up per request gets it wrong silently, and in the
-    // direction of too little, producing output that looks plausible and is
-    // warm-up garbage.
-    std::string manifestJson;
-    std::vector<std::string> symbols;
-    TimeRange   window;                            // half-open [from, to)
-    ReplayMode  mode = ReplayMode::Emit;
-    // Seek the nearest persisted book snapshot at or before the effective
-    // window start and apply it before any delta (docs §9.5, §8.5). Without it
-    // an L2 replay starts from an empty book and every early depth read is
-    // wrong.
-    bool        seedFromSnapshot = true;
-    ShimConfig  shim{};
-  };
-
-  ReplaySource(Config cfg,
-               std::shared_ptr<IL1Store> store,
-               SourceTargets targets);
-  ~ReplaySource() override;
-
-  std::string_view name() const noexcept override;
-  void start() override;                            // async; run() is the sync form
-  void stop() noexcept override;
-  bool finished() const noexcept override;
-  bool awaitReady(std::int64_t timeoutMs) override;
-  std::int64_t watermarkNs() const noexcept override;
-  std::vector<SpliceStatus> status() const override;
-
-  // Synchronous drive-to-completion. Returns after the final
-  // ThreadPool::drain(), so on return every value the window produces has been
-  // delivered. This is what the parity test calls.
-  void run();
-
-  std::uint64_t rowsReplayed() const noexcept;
-
-private:
-  struct Impl;
-  std::unique_ptr<Impl> impl_;
-};
+// The sketch that stood here is superseded by the built class, which is not an
+// ISource. What it dropped, and why (chart-fill SPEC
+// specs/2026-12-01-chart-fill/SPEC.md):
+//   * `manifestJson` / planner-derived warm-up and `window`: the planner
+//     (ENC-1772) chooses the selection; the built class replays a Selection.
+//   * `seedFromSnapshot`: no snapshots, ever (D-u).
+//   * `ReplayMode::Suppress`: the evaluator filters output to the region
+//     (D-l, D-p; ENC-1774), so replay always emits.
+//   * `threadPoolSize == 1` and `drain()`: there is no pool; nodes run inline
+//     on the replay thread (§2.4), so return is the barrier.
+//   * start()/awaitReady()/watermarkNs(): replay is synchronous and the
+//     watermark is on each output (D-h), not on the source.
 
 // ---------------------------------------------------------------------------
 // SplicedSource
