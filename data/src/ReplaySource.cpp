@@ -211,7 +211,7 @@ ReplaySource::ReplaySource(Options opts) : cfg_(std::move(opts.engine)) {
     // The engine's own builtins (first-wins, so idempotent).
     registerBuiltinFunctions();
     registerBuiltinNodeTypes();
-    resetPluginRegistries();
+    //FALSIFY resetPluginRegistries();
 
     store_ = std::make_unique<AtomicStore>();
     store_->setCaps(static_cast<std::size_t>(std::max(0, cfg_.maxSymbols)),
