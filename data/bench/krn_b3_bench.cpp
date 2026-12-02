@@ -504,7 +504,7 @@ int main(int argc, char** argv) {
         const Run r = runOnce(a);
         check(r, cache.c_str());
         totals[cache].push_back(r.totalMs);
-        firsts[cache].push_back(r.firstRecordsMs);
+        if (r.firstRecordsMs >= 0) firsts[cache].push_back(r.firstRecordsMs);
         last = r;
         std::printf("  %s %d: %.1f ms (first records %.1f ms) records=%llu notIngested=%llu "
                     "frames=%llu bytes=%llu%s\n",
@@ -520,13 +520,22 @@ int main(int argc, char** argv) {
     }
     if (last.records == 0)
       throw Finding("nothing came back: a vacuous region measures nothing");
+    std::string over;
     for (const auto& [cache, v] : totals) {
+      const double p99 = nearestRank(v, 99);
       std::printf("RESULT %s %s n=%zu p50=%.1f ms p99=%.1f ms first-records p50=%.1f ms "
                   "records=%llu notIngested=%llu bytes=%llu\n",
-                  a.name.c_str(), cache.c_str(), v.size(), nearestRank(v, 50), nearestRank(v, 99),
-                  nearestRank(firsts[cache], 50), (unsigned long long)last.records,
-                  (unsigned long long)last.notIngested, (unsigned long long)last.bytes);
+                  a.name.c_str(), cache.c_str(), v.size(), nearestRank(v, 50), p99,
+                  firsts[cache].empty() ? -1.0 : nearestRank(firsts[cache], 50),
+                  (unsigned long long)last.records, (unsigned long long)last.notIngested,
+                  (unsigned long long)last.bytes);
+      if (p99 >= a.gateMs) over += " " + cache + " p99 " + std::to_string(p99 / 1000.0) + " s;";
     }
+    if (!over.empty())
+      throw Finding("D-y gate: " + a.name + " takes minutes, not seconds (gate " +
+                    std::to_string(a.gateMs / 1000.0) + " s):" + over);
+    std::printf("GATE %s: seconds, not minutes (every p99 under %.0f s)\n", a.name.c_str(),
+                a.gateMs / 1000.0);
     return kRan;
   } catch (const Finding& e) {
     std::cout << "FINDING: " << e.what() << "\n";

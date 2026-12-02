@@ -15,17 +15,27 @@
 # THE CELLS (SPEC §2.5 B3). Each is one region and the trees a view sends for
 # it, all on one connection; the latency is to the last region-end.
 #   ohlc-1m   OHLC (four trees: first, max, min, last of lastPrice in a
-#             TumblingWindow) at 1000 one-minute buckets: 2026-11-12 07:20Z to
-#             2026-11-13 00:00Z, the month's busiest day (1.65 M trades).
-#   ohlc-1h   the same four trees at 1000 one-hour buckets ending 2026-11-17 00:00Z:
-#             the whole ingested month, the rest not-ingested.
-#   ohlc-1d   the same at 1000 one-day buckets ending 2026-11-17 00:00Z: the whole
-#             month again, at the coarsest grid.
+#             TumblingWindow) over a region 1000 one-minute buckets wide:
+#             2026-11-12 07:20Z to 2026-11-13 00:00Z, the month's busiest day
+#             (1.65 M trades). The minutes before the first trade are computed
+#             and empty, so fewer than 1000 buckets come back (the run prints
+#             the count).
+#   ohlc-1h   the same four trees over a region 1000 one-hour buckets wide ending
+#             2026-11-17 00:00Z: the whole ingested month (from 2026-10-17), the
+#             rest answered not-ingested. One month has far fewer than 1000
+#             trading hours; the region is the largest the data allows.
+#   ohlc-1d   the same at one-day buckets. At the pinned engine `TumblingWindow`
+#             (and BucketTime, Interval) refuses a period over one hour, so this
+#             cell is answered REJECTED and recorded as that finding.
 #   line-1m   a line: one tree, the 1-minute close (last of lastPrice), over the
 #             ohlc-1m region.
 #   line-1h   the same line at 1 hour over the ohlc-1h region (the whole month).
 #   The depth heat map (H) reads the book (ob.*), which is unfillable until
 #   ENC-1757 lands (SPEC §5 R3-Q1 (a)); it is not a cell here.
+#
+# Every cell runs even when an earlier one has a finding; the exit code is the
+# worst. A cell whose p99 is a minute or more fails the D-y gate (krn_b3_bench
+# --gate-ms; KRN_B3_GATE_MS overrides).
 #
 # Environment:
 #   STACK_PORT_OFFSET       selects the ClickHouse (native 9000 + offset)
@@ -135,7 +145,11 @@ for p in $pids; do
 done
 
 # krn_fill: ours, on a port the OS picks, pinned; its ready line names the port.
-STACK_PORT_OFFSET="$off" taskset -c "$fill_cpu" "$fill" --port 0 >"$tmp/fill.out" 2>"$tmp/fill.err" &
+# --native names the server the client checks and evicts; CH_NATIVE_PORT would
+# otherwise outrank the offset in krn_fill (resolveNativeConfig).
+native_port=$((9000 + off))
+env -u CH_NATIVE_PORT -u KRN_FILL_PORT taskset -c "$fill_cpu" "$fill" --port 0 \
+  --native "127.0.0.1:$native_port" >"$tmp/fill.out" 2>"$tmp/fill.err" &
 fill_pid=$!
 port=""
 for _ in $(seq 1 100); do
@@ -186,19 +200,24 @@ one_cell() {
           waited=$((waited + 20))
         done
       fi
-      [[ -n "${KRN_B3_LOCK:-}" ]] && { exec 9>>"$KRN_B3_LOCK"; flock 9; }
+      if [[ -n "${KRN_B3_LOCK:-}" ]]; then
+        exec 9>>"$KRN_B3_LOCK"
+        flock -w "$gate_wait" 9 || { echo "run_b3.sh: $KRN_B3_LOCK held for ${gate_wait}s" >&2; exit 2; }
+      fi
       if [[ -z "$maxload" ]] || below "$maxload"; then break; fi
       [[ -n "${KRN_B3_LOCK:-}" ]] && flock -u 9
     done
     echo "## $c — loadavg at start: $(cat /proc/loadavg)${maxload:+ (gate: 1-min < $maxload${maxload5:+, 5-min < $maxload5})}"
-    STACK_PORT_OFFSET="$off" taskset -c "$bench_cpu" "$bench" \
+    taskset -c "$bench_cpu" "$bench" \
       --fill "127.0.0.1:$port" --name "$c" --symbol "$symbol" --lo "$lo" --hi "$hi" \
-      "${treeflags[@]}" --host-data-dir "$data" \
+      "${treeflags[@]}" --native-port "$native_port" --host-data-dir "$data" \
+      --gate-ms "${KRN_B3_GATE_MS:-60000}" \
       --cold-iters "${KRN_B3_COLD_ITERS:-3}" --warm-iters "${KRN_B3_WARM_ITERS:-5}" \
       --warmup-iters "${KRN_B3_WARMUP_ITERS:-1}" "${csvflag[@]}"
   )
 }
 
+worst=0
 for c in "${cells[@]}"; do
   echo
   one_cell "$c"
@@ -207,9 +226,9 @@ for c in "${cells[@]}"; do
   kill -0 "$fill_pid" 2>/dev/null || { echo "run_b3.sh: krn_fill died:" >&2; cat "$tmp/fill.err" >&2; exit 2; }
   if [[ $rc -ne 0 ]]; then
     echo "run_b3.sh: cell $c exited $rc" >&2
-    exit "$rc"
+    (( rc > worst )) && worst=$rc
   fi
 done
 echo
 echo "loadavg:   $(cat /proc/loadavg)  (end)"
-exit 0
+exit "$worst"
