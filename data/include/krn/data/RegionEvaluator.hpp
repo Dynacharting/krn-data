@@ -43,10 +43,13 @@
 //      by the tree's summed span and one bucket more, inside the same run, in
 //      one read. HISTORY = LIVE ACROSS A DATA GAP (ENC-1906): live hands a
 //      bucket on at the next event after it, however far away (Friday's last
-//      bar closes on Monday's first trade). So when that read holds no row at
-//      or after the last bucket's end plus the span, the replay reads on, in
-//      reads that double from one bucket, until such a row has reached the
-//      engine or the run ends. A bucket's answer, and whether it is no data,
+//      bar closes on Monday's first trade). So until every tree's output has
+//      emitted a key at or after the segment's last bucket end, the replay
+//      reads on (doubling from one bucket across empty ranges, back to one
+//      bucket once rows arrive) or the run ends. The output is the evidence,
+//      not a row's time: a window stamps a closed bucket with its own last
+//      value's time, so after a gap one row does not carry a hand-on through
+//      a chain of windows. A bucket's answer, and whether it is no data,
 //      never depends on how wide the request is.
 //   5a. WARM/COLD (ENC-1901, krn ENC-1839, M4). Every output carries
 //      `StreamValue::warm`. A region bucket (inside the region, at or after
