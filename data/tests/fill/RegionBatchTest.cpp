@@ -211,6 +211,43 @@ TEST_F(RegionBatchTest, SplitWarmupVerdictsStayByteIdentical) {
   expectBatchEqualsAlone(reqs);
 }
 
+TEST_F(RegionBatchTest, ColdBucketVerdictsStayByteIdentical) {
+  // ENC-1901: trees whose region buckets turn out cold after the tail widen
+  // alone, as each would on its own; the rest keep the shared engine's answer.
+  // FillTestColdFirst emits outputs coldFrom+1 .. warmValues-1 cold, with the
+  // ledger satisfied. One run: [0, 10m), [10m, 20m), [20m, 40m).
+  auto coldFirst = [](std::uint64_t warm, std::uint64_t from) {
+    return R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":)" +
+           std::to_string(warm) + R"(,"coldFrom":)" + std::to_string(from) + "}]}";
+  };
+  store({{0, 10}, {10, 20}, {20, 40}});
+  const auto range = std::vector<RegionKeyRange>{timeRange(at(25), at(35) - 1)};
+  auto reqs = requests({
+      {coldFirst(0, 0), range},       // never cold: warm from 20m (the ledger's count)
+      {coldFirst(400, 0), range},     // minute 25 cold from 20m: 10m
+      {coldFirst(1000, 0), range},    // still cold from 10m: 0
+      {coldFirst(2000, 0), range},    // cold to the run's start: 25..33 no data
+      {coldFirst(700, 600), range},   // cold interior from 20m (30, 31): 10m
+      {ohlc("max"), range},           // another cohort (a span)
+  });
+  auto batch = evaluateRegions(*l1_, reqs, opts);
+  ASSERT_TRUE(batch.ok()) << batch.status().ToString();
+  for (std::size_t i = 0; i < reqs.size(); ++i) {
+    ASSERT_TRUE((*batch)[i].ok()) << i << ": " << (*batch)[i].status().ToString();
+    ASSERT_FALSE((*batch)[i]->unfillable) << i;
+    for (const auto& rec : (*batch)[i]->records) EXPECT_TRUE(rec.value.warm) << i;
+  }
+  EXPECT_EQ((*batch)[0]->stats.widenings, 1u);
+  EXPECT_EQ((*batch)[1]->stats.widenings, 2u);
+  EXPECT_EQ((*batch)[2]->stats.widenings, 3u);
+  EXPECT_EQ((*batch)[3]->stats.widenings, 3u);
+  EXPECT_EQ((*batch)[4]->stats.widenings, 2u);
+  for (std::size_t i : {0u, 1u, 2u, 4u}) EXPECT_TRUE((*batch)[i]->notIngested.empty()) << i;
+  ASSERT_EQ((*batch)[3]->notIngested.size(), 1u);
+  EXPECT_EQ((*batch)[3]->notIngested[0], (EventTimeRange{at(25), at(34) - 1}));
+  expectBatchEqualsAlone(reqs);
+}
+
 TEST_F(RegionBatchTest, ARawFieldAndAComputedFieldShareAnEngineByteIdentically) {
   // lastPrice is delivered raw; macd_line is written by the market plugin's
   // tick computer, which needs 300 records: the second widens, the first
