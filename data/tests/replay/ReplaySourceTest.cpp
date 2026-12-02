@@ -60,12 +60,16 @@ private:
   std::filesystem::path path_;
 };
 
-// The trees the gate runs: a raw field, two event-time windows and a sampled
-// pulse. Any tree would do; these cover the inline listener, a tumbling
-// window, a reducer over a vector and an atomic read clocked by data.
+// The trees the gate runs: a raw field, two event-time windows, a sampled
+// pulse, and two values the market plugin's tick computer derives (`vwap`,
+// `macd_line`; without those the gate cannot see the plugin's own compute).
+// Keep in step with tools/krn_replay_main.cpp.
 std::vector<std::string> gateRequests(const std::string& sym, bool book) {
   std::vector<std::string> r = {
       R"({"key":1,"streamKey":")" + sym + R"(","field":"lastPrice"})",
+      R"({"key":6,"streamKey":")" + sym + R"(","field":"vwap"})",
+      R"({"key":7,"streamKey":")" + sym +
+          R"(","field":"macd_line","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})",
       R"({"key":2,"streamKey":")" + sym +
           R"(","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})",
       R"({"key":3,"streamKey":")" + sym +
@@ -239,7 +243,7 @@ TEST(ReplaySource, PendingIoWorkSeesAnArmedTimer) {
   EXPECT_FALSE(src.pendingIoWork().any());
 }
 
-TEST(ReplaySource, StartIsNeverCalledSoTheFlowComponentIsNotStarted) {
+TEST(ReplaySource, RegisterWithRanOnTheMarketPlugin) {
   ReplaySource src(ReplaySource::Options{});
   ASSERT_NE(src.market().orderBooks(), nullptr) << "registerWith ran";
   ASSERT_NE(src.market().flow(), nullptr);
