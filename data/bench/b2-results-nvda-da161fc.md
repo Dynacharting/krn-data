@@ -136,6 +136,15 @@ out of reach by two to three orders of magnitude on trades while the graph keeps
   of ENC-1641's numbers.
 - **Trades 11-05 wide/1** (+4.3%) ran at the lowest load of the grid (1.31) against
   ENC-1641's 5-minute 2.99; read it as load, not engine.
+- **Not rerun, and noisier than the 10-27 row that was:** the old-pin control row
+  trades 10-29 default/hw (§3.3; step 3 p10–p90 74,788–80,485, 7.1%). Its noise
+  inflates that one A/B delta, and the reversed-order rerun of the same cell (+3.9%)
+  is the better figure. The reversed-order reruns themselves started at 15-minute
+  loads of 5.35–6.34 (1- and 5-minute inside the gate), higher than the 5.07 that sent
+  10-27 default/hw to a rerun; that rerun rule was applied to the grid only.
+- **The same binary moves by up to 5.7% between runs of one cell.** The 10-27 default/1
+  rerun is +5.7% over the grid row at step 3. That is the noise floor for any
+  single-row comparison in this file.
 
 ### 3.3 Same-session A/B on 10-29
 
@@ -163,13 +172,17 @@ effect, three cells were rerun with the new pin first (`rerun/`):
 | mbo default hw | 2,114,933 | 2,048,264 | +3.3% |
 
 **Reading it.** In adjacent runs the new pin is faster in every one of the 8 cells, by
-+2.2% to +7.6%. Step 3 is +2.2% to +4.6%. The gain holds in both orders, so it is the
-engine. It is too small to move the verdict, and the cross-session table cannot see it
-under day-to-day drift (−2.9% to +4.5% at step 3).
++2.2% to +7.6%. Step 3 is +2.2% to +4.6%. The three cells rerun in reverse order kept
+the sign (+3.3% to +4.0%), so a run-order effect does not explain it.
+- This is **consistent with an engine gain of a few percent, not proof of one.** The gain
+  is inside the 5.7% same-binary swing above. Only default-graph cells were reversed.
+  And two different binaries can also differ by code layout.
+- Either way it is far too small to move the verdict. The cross-session table cannot
+  see it under day-to-day drift (−2.9% to +4.5% at step 3).
 
 **Outputs are unchanged.** Every trades day × graph was dumped with both binaries
-(`--dump-dir`, §6). All 12 `MANIFEST.tsv` files (per-terminal delivery count, bytes,
-FNV-1a 64) are identical between pins.
+(`--dump-dir`, §6). In all 6 new/old pairs, the `MANIFEST.tsv` files are identical:
+per-terminal delivery count, bytes and FNV-1a 64.
 
 ## 4. B1 vs B2 side by side
 
@@ -194,19 +207,32 @@ warm rows/s: same-algorithm (two-pass stddev/variance, as krn) / one-pass.
 
 **The verdict in one sentence:** B2 < B1 on every cell; on NVDA trades B1 is 128–168×
 faster than krn's best step on the default graph and 733–923× on the wide graph, and
-the time goes into reducing each field's 1000-value history on every record (§5).
+the time goes into recomputing statistics over 1000-value windows on every record — the
+Dispatcher's builtins over each field's history (about 43% default, 83% wide), the
+graph's `Worker(sum)` window (about 29% default) and the walk over every registered
+reducer (about 15% default) (§5).
 
 **What the ratios do and do not say.**
 - B1 moves bytes and B2 computes, so the ratio is "what the computation costs", not
   "how much slower krn's transport is".
-- Against SQL that computes the same statistics the same way, krn is at parity on the
-  default graph and 1.27× slower on the wide graph. ENC-1751's SQL timings are the old
-  pin's era, but this file's new-pin step 3 is within 3% of the krn column there.
-- The best B2 step on the default graph is step 2 at one pool thread, not step 3. At one
-  thread, step 3 is still slower than step 2 (0.82–0.84×), as ENC-1641 found; §5 shows
-  why.
-- mbo is per record; per *fielded* record, mbo default runs at about 71–79k/s, the
-  same regime as trades.
+- **Against SQL.** SQL that computes the same statistics the same way runs at
+  0.95–1.02× this file's step 3 (1 thread) on the default graph, and 1.21–1.27× on
+  the wide graph.
+  - ENC-1751 quoted 0.98–1.02× and 1.26–1.27× against ENC-1641's old-pin column.
+  - This file's step 3 is up to 3.2% (default) and 4.3% (wide) above that column.
+- **Best B2 is step 2 on the default graph, not step 3.** In every grid row at one pool
+  thread, step 3 is slower than step 2 (0.82–0.84×), as ENC-1641 found.
+- **Steps 1 and 2 at one thread are not stable.** In the 10-29 default/1 control
+  reruns they fell to 57–60k for both pins, against 94–102k in the grid. Step 3 in the
+  same runs did not move: 82.6k new, 79.4k old.
+  - So in those runs step 3 was 1.38× step 2.
+  - Something the load gate does not see is involved, most likely contention on CPUs
+    2–3 or their SMT siblings (10–11).
+  - "Best B2" uses the grid's step 2. If step 2 is the low figure instead, the ratio
+    widens: about 230× against B1.
+- **mbo is per record.** Per *fielded* record, mbo default runs at about 71–79k/s, the
+  same regime as trades. That figure is an upper bound: it assumes the fieldless
+  records cost nothing.
 
 ## 5. Where the time goes (trades, step 3)
 
