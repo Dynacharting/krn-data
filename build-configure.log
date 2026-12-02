@@ -1,0 +1,45 @@
+-- The CXX compiler identification is GNU 16.2.1
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- krn: consumed by KRN_DATA — engine library targets only
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- OpenSSL found: 3.5.9 — wss:// feed support enabled
+CMake Warning (dev) at build/_deps/krn-src/CMakeLists.txt:144 (find_package):
+  Policy CMP0167 is not set: The FindBoost module is removed.  Run "cmake
+  --help-policy CMP0167" for policy details.  Use the cmake_policy command to
+  set the policy and suppress this warning.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+-- Found Boost: /usr/include
+-- RapidJSON include dir: /usr/include
+-- Release: portable -march=x86-64-v2 (set KRN_NATIVE_ARCH=ON to target the build CPU)
+-- LTO enabled for krn_engine + krn_host
+-- krn-common: engine pinned at 70efc8a0b4db243ed04b1558aa46351c293dfdf7 (fetched HEAD 70efc8a0b4db243ed04b1558aa46351c293dfdf7)
+-- krn-common: engine targets are exactly [krn_engine;krn_host;krn_plugin_reference]
+-- krn-common: krn_engine: 108 SOURCES, all under /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1778-krn-data/build/_deps/krn-src
+-- krn-common: krn_host: 2 SOURCES, all under /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1778-krn-data/build/_deps/krn-src
+-- krn-common: krn_plugin_reference: 7 SOURCES, all under /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1778-krn-data/build/_deps/krn-src
+-- krn-common: krn_connector_market: 64 files, all listed
+-- krn-common: krn_server from src/main.cpp
+-- krn-common: KRN_COMMON_BUILD_TESTS=OFF, no tests registered
+-- krn-common: from krn_engine: opt/arch [-O3;-march=x86-64-v2] on krn_connector_market; LTO TRUE on krn_connector_market + krn_server
+-- krn-data: engine pinned at 70efc8a0b4db243ed04b1558aa46351c293dfdf7 (through krn-common 7febb538936de420846f7e074c2d2a0de63e1517; fetched HEAD 70efc8a0b4db243ed04b1558aa46351c293dfdf7)
+-- krn-data: engine targets [krn_engine;krn_host;krn_plugin_reference]
+-- krn-data: krn_engine: 108 SOURCES, all under /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1778-krn-data/build/_deps/krn-src
+-- krn-data: krn_host: 2 SOURCES, all under /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1778-krn-data/build/_deps/krn-src
+-- krn-data: krn_plugin_reference: 7 SOURCES, all under /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1778-krn-data/build/_deps/krn-src
+-- The C compiler identification is GNU 16.2.1
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Found Python3: /usr/bin/python3.14 (found version "3.14.10") found components: Interpreter
+-- Found Python3: /home/ndrandal/.local/bin/python3.12 (found version "3.12.16") found components: Interpreter
+-- krn_data: no installed Arrow (find_package(Arrow CONFIG) failed) — building 23.0.1 from source. This is the long pole in a cold configure; see docs/data-layer.md §15.
