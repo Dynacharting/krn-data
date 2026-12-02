@@ -251,7 +251,11 @@ TEST_F(RegionEvaluatorTest, ABucketBeforeADataGapClosesOnTheNextTradeWhateverThe
       << "minute 11 closes on the trade at 90m, as live closes it";
   EXPECT_TRUE(narrow->notIngested.empty())
       << "minutes 12..14 were ingested and quiet: empty, not no data";
-  EXPECT_LT(l1().selects, 20u) << "the read forward is a few doubling reads, not a bucket at a time";
+  EXPECT_LT(l1().selects, 10u) << "the read forward is one read, not a bucket at a time";
+  // It stops at the hand-on (the output keyed 90m, emitted on the first trade
+  // of 91m): 8m..12m warm-up and region, then 61 trades. Reading the next
+  // session to the run's end would be 1800 more.
+  EXPECT_LT(narrow->stats.rows, 400u);
 
   // Wide: the region reaches into the next session.
   gapStore();
