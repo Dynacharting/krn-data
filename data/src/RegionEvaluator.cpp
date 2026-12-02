@@ -43,12 +43,8 @@ std::int64_t satSub(std::int64_t a, std::int64_t b) {  // b >= 0
   return a < kMin + b ? kMin : a - b;
 }
 
-// Whether the bucket [v, v + g) overlaps the inclusive range [lo, hi]: the
-// output-key filter (ruling on ENC-1774, option 1; the same at both edges).
-bool bucketOverlaps(std::int64_t v, std::int64_t g, std::int64_t lo, std::int64_t hi) {
-  if (v > hi) return false;
-  // v + g > lo, without overflow.
-  return v > satSub(lo, g);
+std::int64_t satAdd(std::int64_t a, std::int64_t b) {  // b >= 0
+  return a > kMax - b ? kMax : a + b;
 }
 
 std::string describe(const engine::FillRefusal& r) {
@@ -66,12 +62,22 @@ class Engine {
 public:
   enum class Warmth { Warm, Cold, Unreported };
 
-  explicit Engine(const RegionEvaluatorOptions& opts) : cfg_(opts.engine) {
-    ReplaySource::Options o;
-    o.engine = opts.engine;
-    o.market = opts.market;
-    if (opts.plugins) o.plugins = opts.plugins();
-    src_ = std::make_unique<ReplaySource>(std::move(o));
+  // Every failure is a Status, never an exception out of `evaluateRegion`: a
+  // second live engine in the process (ReplaySource's claim), a throwing
+  // plugin factory or registerWith.
+  static arrow::Result<std::unique_ptr<Engine>> make(const RegionEvaluatorOptions& opts) {
+    std::unique_ptr<Engine> e(new Engine(opts));
+    try {
+      ReplaySource::Options o;
+      o.engine = opts.engine;
+      o.market = opts.market;
+      if (opts.plugins) o.plugins = opts.plugins();
+      e->src_ = std::make_unique<ReplaySource>(std::move(o));
+    } catch (const std::exception& ex) {
+      return arrow::Status::Invalid("could not build a replay engine: ", ex.what(),
+                                    " (one evaluation at a time per process, §2.4 item 3)");
+    }
+    return e;
   }
 
   ~Engine() {

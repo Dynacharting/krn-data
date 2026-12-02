@@ -22,9 +22,12 @@
 //   * succeeds when no event computer is registered in the process (no plugin
 //     has run `registerWith`), and from then on the process IS the fill
 //     process: later calls succeed and do nothing;
-//   * is refused (Invalid) when a plugin has registered already, naming the
-//     registered computers. The process stays NOT the fill process, so every
-//     later evaluation is refused too.
+//   * is refused (Invalid) when a plugin has registered already, naming what
+//     it registered: an event computer or an ingress kind (the two plugin
+//     registrations the engine can list; the market plugin makes both). The
+//     process stays NOT the fill process, so every later evaluation is
+//     refused too.
+// Entering is sticky: the evaluator's own engines register plugins after it.
 // `evaluateRegion` refuses (Invalid) in a process that has not entered.
 //
 // Structurally, the live server (krn-common's `krn_server`) never links
