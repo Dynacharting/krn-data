@@ -236,3 +236,61 @@ In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-histo
 [ 46%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/date.cpp.o
 [ 46%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/debug.cc.o
 [ 47%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/decimal.cc.o
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/Aggregate.cpp: In member function ‘virtual void krn::Aggregate::onPortValue(std::size_t, const krn::StreamValue&)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/Aggregate.cpp:225:46: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  225 |                               sv.eventTimeNs });
+      |                                              ^
+[ 47%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/decimal.cpp.o
+[ 47%] Built target arrow_ipc
+[ 47%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/statistics.cc.o
+[ 47%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/function.cc.o
+[ 47%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/enum.cpp.o
+[ 47%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/AtomicAccessor.cpp.o
+[ 47%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/delimiting.cc.o
+[ 48%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/factory.cpp.o
+[ 48%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/function_internal.cc.o
+[ 48%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/dict_util.cc.o
+[ 48%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/geo.cpp.o
+[ 48%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/fixed_width_internal.cc.o
+[ 48%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/util.cc.o
+[ 49%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernel.cc.o
+[ 49%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/ip4.cpp.o
+[ 49%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/BucketTime.cpp.o
+[ 49%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Expr.cpp.o
+[ 49%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/ordering.cc.o
+[ 50%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/float16.cc.o
+[ 50%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/formatting.cc.o
+[ 50%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/ip6.cpp.o
+In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/BucketTime.hpp:9,
+                 from /home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/src/nodes/BucketTime.cpp:1:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp: In member function ‘std::function<void()> krn::eventtime::BucketSampler::onClock(const std::shared_ptr<krn::INode>&, bool, int64_t, std::string&, bool*)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp:114:37: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  114 |                       bucketEventNs_};
+      |                                     ^
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp: In member function ‘std::function<void()> krn::eventtime::BucketSampler::onLate(const std::shared_ptr<krn::INode>&, bool, int64_t, std::string&, bool*)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp:215:38: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  215 |                           eventTimeNs};
+      |                                      ^
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp: In member function ‘void krn::eventtime::BucketSampler::resample(const std::shared_ptr<krn::INode>&, int64_t, std::optional<long int>, std::string&)’:
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp:281:31: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  281 |                         lastNs};
+      |                               ^
+/home/ndrandal/encultured-workspace/trees/chart-fill-history-regions-computed-by-k/ENC-1897-krn-data/build/_deps/krn-src/include/krn/nodes/EventTimeSampler.hpp:288:38: warning: missing initializer for member ‘krn::StreamValue::keys’ [-Wmissing-field-initializers]
+  288 |                        bucketEventNs_};
+      |                                      ^
+[ 50%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_array.dir/array/validate.cc.o
+[ 50%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/future.cc.o
+[ 50%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/fuzz_internal.cc.o
+[ 50%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/registry.cc.o
+[ 51%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/json.cpp.o
+[ 51%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/lowcardinality.cpp.o
+[ 51%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/nullable.cpp.o
+[ 51%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Field.cpp.o
+[ 51%] Building CXX object _deps/clickhouse_cpp-build/clickhouse/CMakeFiles/clickhouse-cpp-lib.dir/columns/numeric.cpp.o
+[ 51%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/hashing.cc.o
+[ 52%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_util.dir/util/int_util.cc.o
+[ 52%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/chunked_internal.cc.o
+[ 53%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/codegen_internal.cc.o
+[ 54%] Building CXX object _deps/krn-build/CMakeFiles/krn_engine.dir/src/nodes/Filter.cpp.o
+[ 54%] Built target arrow_array
+[ 54%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_compute_core.dir/compute/kernels/scalar_cast_boolean.cc.o
