@@ -70,6 +70,7 @@
 
 #include <boost/asio/io_context.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -139,6 +140,14 @@ public:
   // again with a later range of the same kind; the engine's state carries on.
   arrow::Result<ReplayStats> replay(const IL1Store& l1, const Selection& sel);
 
+  // ---- cancellation (ENC-1897) ---------------------------------------------
+  // While `flag` is set, `replay` stops before the next venue message reaches
+  // the adapter and answers arrow Cancelled. The check is a relaxed load, once
+  // per message; nothing here reads a clock. A cancelled replay leaves the
+  // engine part-fed, so the caller discards it. `flag` must outlive every
+  // later `replay`; nullptr (the default) never cancels.
+  void setCancel(const std::atomic<bool>* flag) noexcept { cancel_ = flag; }
+
   // ---- the no-timer assertion ---------------------------------------------
   // Whether anything is pending on the io_context the plugins were given: an
   // armed timer, a pending async operation, or a posted handler. Polls it once
@@ -168,6 +177,7 @@ private:
   std::vector<std::unique_ptr<engine::IConnector>> plugins_;   // market_ excluded
   std::unique_ptr<feed::IngressApplier>            applier_;
   std::unique_ptr<feed::RecordAdapter>             adapter_;
+  const std::atomic<bool>*                         cancel_ = nullptr;
   bool                                             haveKind_ = false;
   RecordKind                                       kind_ = RecordKind::Trade;
 };

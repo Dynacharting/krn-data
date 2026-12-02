@@ -345,6 +345,29 @@ struct Job {
   FillRequest            req;
 };
 
+bool sameScalar(const OutputKeyScalar& a, const OutputKeyScalar& b) {
+  if (a.arm != b.arm) return false;
+  return a.arm == OutputKeyScalar::Arm::Int64 ? a.i64 == b.i64 : a.f64 == b.f64;
+}
+
+// ONE REPLAY PER VIEW (header): the same symbol (the tree's streamKey, which
+// parseFillRequest set from it) and the same ranges, in the same order.
+bool compatible(const FillRequest& a, const FillRequest& b) {
+  const auto sa = a.tree.FindMember("streamKey");
+  const auto sb = b.tree.FindMember("streamKey");
+  if (sa == a.tree.MemberEnd() || sb == b.tree.MemberEnd() || !sa->value.IsString() ||
+      !sb->value.IsString() || sa->value != sb->value) {
+    return false;
+  }
+  if (a.ranges.size() != b.ranges.size()) return false;
+  for (std::size_t i = 0; i < a.ranges.size(); ++i) {
+    const auto& p = a.ranges[i];
+    const auto& q = b.ranges[i];
+    if (p.key != q.key || !sameScalar(p.lo, q.lo) || !sameScalar(p.hi, q.hi)) return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 struct FillServer::Impl {
@@ -368,6 +391,17 @@ struct FillServer::Impl {
   bool stopping = false;
   bool started = false;
   std::uint64_t servedCount = 0;
+  std::uint64_t evaluationCount = 0;
+  std::uint64_t restartCount = 0;
+
+  // The batch being evaluated (the worker's; `batchHead` is read under `mu`
+  // by submit), whether it still takes late joiners, the joiners so far, and
+  // the flag that cancels its replay.
+  const FillRequest* batchHead = nullptr;
+  bool joinOpen = false;
+  std::vector<Job> joiners;
+  std::atomic<bool> cancel{false};
+  std::size_t batchSize = 0;   // requests in the batch in flight
 
   mutable std::mutex sessionsMu;
   std::vector<std::weak_ptr<Session>> sessions;
@@ -508,14 +542,26 @@ void FillServer::Impl::submit(const std::shared_ptr<Session>& s, std::string tex
   {
     std::lock_guard lk(mu);
     if (stopping) return;
+    // LATE JOIN (header): only with nothing queued, so it overtakes nobody.
+    if (joinOpen && queue.empty() && batchHead != nullptr && compatible(*batchHead, *req)) {
+      joiners.push_back(Job{s, std::move(*req)});
+      cancel.store(true, std::memory_order_relaxed);
+      return;
+    }
     queue.push_back(Job{s, std::move(*req)});
   }
   cv.notify_one();
 }
 
 void FillServer::Impl::workerLoop() {
+  auto gone = [](const Job& j) {
+    auto s = j.session.lock();
+    return !s || s->closed();
+  };
   for (;;) {
-    Job job;
+    // The batch: the head of the queue and every compatible request directly
+    // behind it (ONE REPLAY PER VIEW, header).
+    std::vector<Job> batch;
     {
       std::unique_lock lk(mu);
       cv.wait(lk, [&] { return stopping || !queue.empty(); });
@@ -523,39 +569,96 @@ void FillServer::Impl::workerLoop() {
         queue.clear();
         return;
       }
-      job = std::move(queue.front());
+      batch.push_back(std::move(queue.front()));
       queue.pop_front();
+      while (!queue.empty() && compatible(batch.front().req, queue.front().req)) {
+        batch.push_back(std::move(queue.front()));
+        queue.pop_front();
+      }
       inFlight = true;
+      batchSize = batch.size();
     }
-    std::vector<std::string> frames;
-    bool skipped = false;
-    if (auto s = job.session.lock(); !s || s->closed()) {
-      skipped = true;  // the asker has gone; nobody to answer
-    } else {
-      s.reset();
-      RegionRequest rr;
-      rr.tree   = &job.req.tree;
-      rr.ranges = job.req.ranges;
-      arrow::Result<RegionResult> r = arrow::Status::UnknownError("not evaluated");
+    // A request whose asker has gone is skipped: nobody to answer.
+    std::erase_if(batch, gone);
+
+    std::vector<arrow::Result<RegionResult>> results;
+    unsigned restarts = 0;
+    while (!batch.empty()) {
+      {
+        std::lock_guard lk(mu);
+        batchHead = &batch.front().req;
+        batchSize = batch.size();
+        joinOpen  = restarts < opts.maxRestarts;
+        cancel.store(false, std::memory_order_relaxed);
+      }
+      std::vector<RegionRequest> rr(batch.size());
+      for (std::size_t i = 0; i < batch.size(); ++i) {
+        rr[i].tree   = &batch[i].req.tree;
+        rr[i].ranges = batch[i].req.ranges;
+      }
+      arrow::Result<std::vector<arrow::Result<RegionResult>>> r =
+          arrow::Status::UnknownError("not evaluated");
       try {
-        r = evaluateRegion(l1, rr, opts.evaluator);
+        r = evaluateRegions(l1, rr, opts.evaluator, &cancel);
       } catch (const std::exception& e) {
         r = arrow::Status::UnknownError("the evaluator threw: ", e.what());
       } catch (...) {
         r = arrow::Status::UnknownError("the evaluator threw");
       }
-      if (r.ok()) {
-        frames = encodeFillReply(job.req, *r, opts.chunkRecords);
-      } else {
-        frames = {encodeFillError(job.req.reqId, job.req.stream, job.req.manifestHash,
-                                  fillErrorCodeFor(r.status()), r.status().ToString())};
+
+      std::lock_guard lk(mu);
+      joinOpen  = false;
+      batchHead = nullptr;
+      if (!r.ok() && r.status().IsCancelled() && cancel.load(std::memory_order_relaxed)) {
+        // LATE JOIN: start again with the newcomers, at the back, in order.
+        ++restartCount;
+        ++restarts;
+        // A joiner whose asker has gone is not worth a restart's work. When
+        // stopping, the evaluation in flight still finishes (stop()'s
+        // contract) without the joiners, which stop() drops with the queue.
+        if (!stopping) {
+          for (auto& j : joiners) {
+            if (!gone(j)) batch.push_back(std::move(j));
+          }
+        }
+        joiners.clear();
+        batchSize = batch.size();
+        continue;
       }
-      if (auto s2 = job.session.lock()) s2->sendAll(std::move(frames));
+      // A joiner that arrived after the evaluation ended was not in it: it
+      // goes back to the head of the queue, where it arrived (it joined only
+      // with nothing queued, so everything queued since came after it).
+      for (auto it = joiners.rbegin(); it != joiners.rend(); ++it) {
+        queue.push_front(std::move(*it));
+      }
+      joiners.clear();
+      ++evaluationCount;
+      if (r.ok()) {
+        results = std::move(*r);
+      } else {
+        results.assign(batch.size(), r.status());
+      }
+      break;
+    }
+
+    // The replies, in the batch's (arrival) order.
+    for (std::size_t i = 0; i < batch.size() && i < results.size(); ++i) {
+      const Job& job = batch[i];
+      std::vector<std::string> frames;
+      if (results[i].ok()) {
+        frames = encodeFillReply(job.req, *results[i], opts.chunkRecords);
+      } else {
+        const arrow::Status& st = results[i].status();
+        frames = {encodeFillError(job.req.reqId, job.req.stream, job.req.manifestHash,
+                                  fillErrorCodeFor(st), st.ToString())};
+      }
+      if (auto s = job.session.lock()) s->sendAll(std::move(frames));
     }
     {
       std::lock_guard lk(mu);
       inFlight = false;
-      if (!skipped) ++servedCount;
+      batchSize = 0;
+      servedCount += std::min(batch.size(), results.size());
     }
   }
 }
@@ -617,7 +720,17 @@ std::uint16_t FillServer::port() const noexcept { return impl_->boundPort.load()
 
 std::size_t FillServer::pending() const {
   std::lock_guard lk(impl_->mu);
-  return impl_->queue.size() + (impl_->inFlight ? 1 : 0);
+  return impl_->queue.size() + (impl_->inFlight ? impl_->batchSize : 0) + impl_->joiners.size();
+}
+
+std::uint64_t FillServer::evaluations() const {
+  std::lock_guard lk(impl_->mu);
+  return impl_->evaluationCount;
+}
+
+std::uint64_t FillServer::restarts() const {
+  std::lock_guard lk(impl_->mu);
+  return impl_->restartCount;
 }
 
 std::size_t FillServer::connections() const {

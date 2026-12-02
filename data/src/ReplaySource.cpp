@@ -169,12 +169,16 @@ auto contentKey(const BookRecord& r) {
 template <typename Rec, typename Emit>
 arrow::Status mergeRows(std::vector<Cursor<Rec>>& cursors, RecordKind kind,
                         SymbolTable& symbols, SymbolTable& venues, ReplayStats& st,
-                        Emit&& emit) {
+                        const std::atomic<bool>* cancel, Emit&& emit) {
   for (auto& c : cursors) {
     ARROW_RETURN_NOT_OK(advance(c, kind, symbols, venues, st.batches));
   }
   std::vector<Rec> group;
   for (;;) {
+    // ENC-1897: between venue messages, never inside one.
+    if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) {
+      return arrow::Status::Cancelled("ReplaySource: the replay was cancelled");
+    }
     Cursor<Rec>* best = nullptr;
     for (auto& c : cursors) {
       if (c.done) continue;
@@ -379,12 +383,12 @@ arrow::Result<ReplayStats> ReplaySource::replay(const IL1Store& l1, const Select
   if (sel.kind == RecordKind::Trade) {
     std::vector<Cursor<TickRecord>> cursors;
     ARROW_RETURN_NOT_OK(open(cursors));
-    merged = mergeRows(cursors, sel.kind, symbols_, venues_, st,
+    merged = mergeRows(cursors, sel.kind, symbols_, venues_, st, cancel_,
                        [&](const TickRecord& r) { adapter_->onTrade(toTradeRecord(r)); });
   } else {
     std::vector<Cursor<BookRecord>> cursors;
     ARROW_RETURN_NOT_OK(open(cursors));
-    merged = mergeRows(cursors, sel.kind, symbols_, venues_, st,
+    merged = mergeRows(cursors, sel.kind, symbols_, venues_, st, cancel_,
                        [&](const BookRecord& r) { adapter_->onMbo(toMboRecord(r)); });
   }
   // A failed read leaves the engine part-fed; the caller discards it (the
