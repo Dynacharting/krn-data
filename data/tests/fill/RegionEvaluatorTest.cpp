@@ -20,6 +20,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -224,6 +225,56 @@ TEST_F(RegionEvaluatorTest, BucketsAfterTheLastDataOfARunAreNoData) {
   EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{9, 10}));
   ASSERT_EQ(r->notIngested.size(), 1u);
   EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(11), at(15) - 1}));
+}
+
+// ENC-1906 (history = live): a bucket's answer must not depend on how wide the
+// request is. The shape of NVDA's Friday close: the day's last trades, a
+// recorded window with no trades at all (the weekend), and the next session's
+// trades in a later window of the same run. Live closes the day's last bucket
+// on the next session's first trade, so the fill reads forward to it.
+TEST_F(RegionEvaluatorTest, ABucketBeforeADataGapClosesOnTheNextTradeWhateverTheRequestWidth) {
+  auto gapStore = [&]() {
+    WindowedL1Store& s = store({});
+    // Three recorded windows, one run: [0, 30m) trades to 12m, [30m, 90m)
+    // none, [90m, 120m) trades throughout.
+    s.windows = {Interval{at(0), at(30)}, Interval{at(30), at(90)}, Interval{at(90), at(120)}};
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(12)));
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(90), at(120)));
+    return &s;
+  };
+
+  // Narrow: the region ends inside the quiet window.
+  gapStore();
+  auto narrow = eval(windowMax(), {time(at(9), at(15) - 1)});
+  ASSERT_TRUE(narrow.ok()) << narrow.status().ToString();
+  EXPECT_EQ(minutes(*narrow), (std::set<std::int64_t>{9, 10, 11}))
+      << "minute 11 closes on the trade at 90m, as live closes it";
+  EXPECT_TRUE(narrow->notIngested.empty())
+      << "minutes 12..14 were ingested and quiet: empty, not no data";
+  EXPECT_LT(l1().selects, 20u) << "the read forward is a few doubling reads, not a bucket at a time";
+
+  // Wide: the region reaches into the next session.
+  gapStore();
+  auto wide = eval(windowMax(), {time(at(9), at(95) - 1)});
+  ASSERT_TRUE(wide.ok()) << wide.status().ToString();
+  EXPECT_EQ(minutes(*wide), (std::set<std::int64_t>{9, 10, 11, 90, 91, 92, 93, 94}));
+  EXPECT_TRUE(wide->notIngested.empty());
+
+  // The narrow answer is exactly the wide one's records below 15m: value,
+  // event time and the watermark the Responder stamped.
+  using Rec = std::tuple<std::int64_t, double, std::int64_t, std::int64_t>;
+  auto rec = [](const RegionRecord& r) {
+    const double* v = std::get_if<double>(&r.value.value);
+    EXPECT_NE(v, nullptr);
+    return Rec{r.key[0].i64, v ? *v : 0.0, r.value.eventTimeNs, r.value.watermarkNs};
+  };
+  std::vector<Rec> a, b;
+  for (const auto& r : narrow->records) a.push_back(rec(r));
+  for (const auto& r : wide->records) {
+    if (r.key[0].i64 < at(15)) b.push_back(rec(r));
+  }
+  ASSERT_EQ(a.size(), 3u);
+  EXPECT_EQ(a, b);
 }
 
 TEST_F(RegionEvaluatorTest, ARegionWithNoIngestedDataIsAllNotIngested) {
