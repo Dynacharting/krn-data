@@ -22,16 +22,31 @@ This file re-measures the same grid at krn `master` `da161fc`, which is past ENC
   13.3–17.3M. B1 is **128–168× faster** than krn's best step, or **153–204×** against
   step 3 (the inline DAG).
 - **On trades, wide graph:** B1 is **733–923× faster.**
-- **Where the time goes:** the engine's per-field history.
-  - For each record, each listened field copies a history of up to 1000 values, and
-    every subscribed builtin then reduces over all 1000.
-  - Cutting `taHistoryMax` from 1000 to 1 takes trades step 3 from about 87k to 147k
-    rows/s (default graph), and from 18.5k to 100k (wide graph).
-  - Even at 1 value, B1 is still about 94× faster, so the rest of the gap is the
-    per-record dispatch, the DAG and the delivery itself (§5).
-- **A like-for-like yardstick** (ENC-1751): ClickHouse SQL computing the same
-  two-pass statistics runs at 0.98–1.02× krn on the default graph and 1.27× on the
-  wide graph. The gap to B1 is the computation, not the engine; B1 only moves bytes.
+- **Where the time goes** (trades step 3, one thread; §5): recomputing statistics over
+  1000-value windows on every record, in three places.
+  - **The Dispatcher's builtins over each field's history.** For each record, each
+    listened field (price and size) copies its whole 1000-value history into a new
+    vector. Every subscribed builtin then reduces over all of it.
+    - On the default graph this is about 43% of the samples: mean and stddev 30%, the
+      copy 13%.
+    - On the wide graph it is 83%, and `median`'s sort alone is 65%.
+    - Cutting `taHistoryMax` from 1000 to 1 takes step 3 from about 87k to 147k rows/s
+      on the default graph, and from 18.5k to 100k on the wide graph.
+  - **The graph's `Worker(sum)` (volume) over its own 1000-value window.** About 29% on
+    the default graph. Every value front-erases a 1000-element vector before the sum.
+    `taHistoryMax` does not touch it.
+  - **The subscription check.** About 15% on the default graph: each listened field of
+    each record walks every registered reducer, about 56 of them, with a map lookup
+    each.
+  - Delivery through the DAG, including the harness's capture sink, is about 9%.
+- **Even at a 1-value history, B1 is still about 94× faster** (10-29 default). What
+  remains then is mostly the Worker window and the reducer walk, not the transport.
+- **A same-algorithm yardstick** (ENC-1751). ClickHouse SQL computing the same two-pass
+  statistics runs at 0.95–1.02× this file's step 3 on the default graph, and 1.21–1.27×
+  on the wide graph. ClickHouse's one-pass operators are 7× and 2.2× faster, at the
+  cost of up to 1.6e-4 relative error. B1 only moves bytes. Most of the B2 vs B1 gap is
+  the cost of recomputing over windows on every record: the work itself, in the form
+  the engine does it.
 
 "B2 ≥ B1" was the data-layer target (data-layer SPEC D13). This measurement says it is
 out of reach by two to three orders of magnitude on trades while the graph keeps
