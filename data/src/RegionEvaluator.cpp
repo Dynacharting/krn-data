@@ -297,17 +297,6 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
   }
 
   const OutputKey& et = res.keys[static_cast<std::size_t>(etIdx)];
-<<<<<<< HEAD
-  for (const OutputKey& k : res.keys) {
-    if (!k.eventTime) {
-      return asRequestError(arrow::Status::NotImplemented(
-          "the tree declares the non-event-time key '", k.name,
-          "', whose value no output carries at this engine pin; ENC-1876 reads it from the "
-          "ENC-1834 carrier"));
-    }
-  }
-=======
->>>>>>> origin/main
   if (!et.grid || et.grid->arm != OutputKeyScalar::Arm::Int64 || et.grid->i64 <= 0) {
     return asRequestError(arrow::Status::Invalid("the event-time key '", et.name,
                                   "' declares no positive int64 grid"));
@@ -363,9 +352,9 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
                                                ? gr.i64 > 0
                                                : std::isfinite(gr.f64) && gr.f64 > 0.0);
         if (!ok) {
-          return arrow::Status::Invalid("the key '", r.key,
-                                        "' declares a grid that is not a positive finite value "
-                                        "of its dtype");
+          return asRequestError(arrow::Status::Invalid(
+              "the key '", r.key,
+              "' declares a grid that is not a positive finite value of its dtype"));
         }
       }
       keyFilters.push_back(

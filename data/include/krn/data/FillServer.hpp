@@ -50,8 +50,7 @@
 //     code REGION_ERROR_CODE_UNFILLABLE  the tree cannot be filled (D-l, D-o)
 //          REGION_ERROR_CODE_REJECTED    the request's own fault: a malformed
 //                                        frame or range, a tree that does not
-//                                        build, a key not readable yet
-//                                        (`isRequestError`)
+//                                        build (`isRequestError`)
 //          REGION_ERROR_CODE_FAILED      anything else: the store (a re-ingest
 //                                        racing the read included), the
 //                                        replay, the process; may be retried
@@ -118,8 +117,8 @@ std::string encodeFillError(const std::string& reqId, const std::string& stream,
                             const std::string& manifestHash, FillErrorCode code,
                             const std::string& message);
 
-// The evaluator's status, mapped: Invalid / NotImplemented -> REJECTED,
-// anything else -> FAILED.
+// The evaluator's status, mapped: the request's own fault (`isRequestError`)
+// -> REJECTED, anything else -> FAILED.
 FillErrorCode fillErrorCodeFor(const arrow::Status& st) noexcept;
 
 struct FillServerOptions {

@@ -96,18 +96,6 @@ check, against a server with ingested days: `build/data/krn_region --symbol NVDA
 --native 127.0.0.1:<port> [--lo NS --hi NS] [--tree JSON]` evaluates twice and compares. Exit 0
 identical, 1 a finding (differs, unfillable, nothing returned), 2 could not run.
 
-<<<<<<< HEAD
-krn_fill (ENC-1775): `build/data/krn_fill` is the region server, its own process (D-e). It
-calls `enterFillProcess()` first, then serves `FillServer` (`FillServer.hpp`, which states the
-wire): `region-request {reqId, symbol, tree, ranges}` in, then `region` (keys), `region-records`
-chunks, and `region-end` (treaty `RegionEnd`: count, notIngested). The other answer is
-`region-error` (treaty `RegionError`: UNFILLABLE, REJECTED, FAILED). DATA_GAP is never sent.
-It runs one evaluation at a time on one worker, and the rest wait in a FIFO. Port: `--port`,
-else `KRN_FILL_PORT`, else `4001 + STACK_PORT_OFFSET`, on `--bind` (default 127.0.0.1);
-ClickHouse as `resolveNativeConfig`. It prints `krn_fill: listening on <addr>:<port>` when
-ready, and exits 0 on SIGINT/SIGTERM or 2 if it could not run. Tests are in `krn_fill_tests`
-(`FillServerTest.cpp`, over a real socket).
-=======
 Engine replay parity (ENC-1776, chart fill §2.5, D-o): `krn_replay_parity` (engine only, never
 the market plugin: D-e) runs six engine-builtin trees per symbol (raw, two tumbling windows,
 `BucketTime` over a pull read, event-time `Interval`, a two-input `Aggregate`) over the committed feed-simulator recording
@@ -119,7 +107,17 @@ recording itself (priced messages → `price`/`size` ticks, event time = the fee
 `krn_replay_parity` (exit 0 identical, 1 a finding, 2 could not run) and the WILL_FAIL
 `krn_replay_parity_wallclock`, which stamps live ticks with the wall clock and exits 1 only when
 that mutation applied to every tick and the outputs differ (0, i.e. red, otherwise). No server.
->>>>>>> origin/main
+
+krn_fill (ENC-1775): `build/data/krn_fill` is the region server, its own process (D-e). It
+calls `enterFillProcess()` first, then serves `FillServer` (`FillServer.hpp`, which states the
+wire): `region-request {reqId, symbol, tree, ranges}` in, then `region` (keys), `region-records`
+chunks, and `region-end` (treaty `RegionEnd`: count, notIngested). The other answer is
+`region-error` (treaty `RegionError`: UNFILLABLE, REJECTED, FAILED). DATA_GAP is never sent.
+It runs one evaluation at a time on one worker, and the rest wait in a FIFO. Port: `--port`,
+else `KRN_FILL_PORT`, else `4001 + STACK_PORT_OFFSET`, on `--bind` (default 127.0.0.1);
+ClickHouse as `resolveNativeConfig`. It prints `krn_fill: listening on <addr>:<port>` when
+ready, and exits 0 on SIGINT/SIGTERM or 2 if it could not run. Tests are in `krn_fill_tests`
+(`FillServerTest.cpp`, over a real socket).
 
 This repo's names are `KRN_DATA_BUILD_*` (options) and `KRN_DATA_KRN_*` (the pin). Never
 add a `KRN_BUILD_*` option here, and never reuse the engine data layer's

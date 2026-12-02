@@ -161,20 +161,15 @@ struct RegionEvaluatorOptions {
 
 // Evaluates one region. Status errors: Invalid for a malformed request or
 // range, or a tree that does not build (with the build's message), or when
-<<<<<<< HEAD
-// the process is not the fill process; NotImplemented for a non-event-time key
-// (ENC-1876); the store's own errors and findings, passed through.
-//
-// A status that is the REQUEST's fault (a malformed range, a tree that does
-// not build or declares a key not readable yet) is tagged `asRequestError`;
-// every other status (the store, the replay, the process) is not. krn_fill
-// answers the first REJECTED and the rest FAILED (ENC-1775), so a retryable
-// failure (a re-ingest racing the read) is never a permanent refusal.
-=======
 // the process is not the fill process; a finding when an output lacks a
 // declared key's valid value; the store's own errors and findings, passed
 // through.
->>>>>>> origin/main
+//
+// A status that is the REQUEST's fault (a malformed range, a tree that does
+// not build) is tagged `asRequestError`; every other status (the store, the
+// replay, the process, a finding) is not. krn_fill answers the first REJECTED
+// and the rest FAILED (ENC-1775), so a retryable failure (a re-ingest racing
+// the read) is never a permanent refusal.
 arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionRequest& req,
                                            const RegionEvaluatorOptions& opts);
 
