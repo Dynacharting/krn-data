@@ -80,11 +80,37 @@ out of reach by two to three orders of magnitude on trades while the graph keeps
 
 ### 3.1 Trades (median rows/s; "old" is ENC-1641 at `75a5616`, a different session)
 
-TRADES_TABLE
+| day | graph | thr | iters | step 1 new / old | step 2 new / old | step 3 new / old | step 5 new / old | Δ step 3 | step 3 p10–p90 | load before | load after | identical |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|---|---|---|
+| 10-27 | default | hw | 10 | 67,653 / 62,112 | 67,462 / 62,412 | 82,792 / 82,972 | 83,363 / 83,011 | -0.2% | 81,825–83,194 | 2.43 3.97 5.07 | 3.73 3.99 4.97 | yes |
+| 10-27 | default | 1 | 10 | 100,750 / 93,940 | 101,798 / 96,239 | 82,029 / 84,018 | 82,928 / 84,709 | -2.4% | 79,369–83,272 | 2.43 3.11 4.22 | 3.67 3.38 4.22 | yes |
+| 10-27 | wide | hw | 10 | 13,419 / 13,233 | 13,450 / 13,257 | 17,850 / 17,909 | 18,028 / 18,108 | -0.3% | 17,712–18,049 | 2.40 2.97 3.95 | 3.93 3.77 3.97 | yes |
+| 10-27 | wide | 1 | 10 | 17,575 / 17,005 | 17,692 / 17,169 | 17,932 / 17,964 | 18,095 / 18,164 | -0.2% | 17,891–18,062 | 2.24 3.21 3.74 | 2.46 2.76 3.34 | yes |
+| 10-29 | default | hw | 9 | 66,416 / 63,124 | 67,460 / 63,357 | 83,312 / 83,479 | 83,700 / 84,471 | -0.2% | 81,108–83,586 | 2.15 2.81 3.01 | 3.50 3.07 3.08 | yes |
+| 10-29 | default | 1 | 9 | 100,093 / 93,540 | 102,374 / 96,126 | 83,644 / 83,918 | 83,986 / 84,301 | -0.3% | 82,709–83,848 | 2.12 2.65 2.92 | 2.40 2.62 2.89 | yes |
+| 10-29 | wide | hw | 9 | 13,625 / 13,141 | 13,650 / 13,163 | 17,984 / 17,679 | 18,213 / 17,878 | +1.7% | 17,947–18,034 | 2.22 2.71 2.87 | 3.01 2.94 2.91 | yes |
+| 10-29 | wide | 1 | 9 | 17,638 / 16,825 | 17,665 / 17,014 | 18,083 / 17,810 | 18,270 / 17,966 | +1.5% | 18,042–18,092 | 2.21 2.40 2.64 | 2.29 2.34 2.52 | yes |
+| 11-05 | default | hw | 3 | 69,158 / 64,462 | 69,951 / 65,347 | 84,204 / 84,223 | 84,534 / 84,776 | -0.0% | 83,621–84,544 | 2.40 2.44 2.54 | 3.11 2.92 2.73 | yes |
+| 11-05 | default | 1 | 3 | 101,334 / 94,193 | 102,953 / 94,646 | 84,421 / 84,480 | 84,607 / 85,004 | -0.1% | 84,268–84,489 | 2.33 2.74 2.67 | 2.49 2.63 2.64 | yes |
+| 11-05 | wide | hw | 3 | 13,695 / 13,245 | 13,816 / 13,301 | 17,879 / 17,994 | 18,127 / 18,130 | -0.6% | 17,857–18,409 | 2.37 2.59 2.62 | 1.42 2.38 2.66 | yes |
+| 11-05 | wide | 1 | 3 | 18,015 / 16,847 | 18,073 / 17,091 | 18,696 / 17,931 | 18,876 / 18,081 | +4.3% | 18,679–18,725 | 1.31 2.26 2.61 | 1.15 1.31 1.81 | yes |
 
 ### 3.2 mbo (median rows/s, per record)
 
-MBO_TABLE
+| day | graph | thr | iters | step 1 new / old | step 2 new / old | step 3 new / old | step 5 new / old | Δ step 3 | step 3 p10–p90 | load before | load after | identical |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|---|---|---|
+| 10-27 | default | hw | 3 | 1,442,543 / 1,406,254 | 1,511,955 / 1,492,698 | 1,824,981 / 1,878,705 | 1,836,193 / 1,857,850 | -2.9% | 1,785,344–1,833,785 | 2.43 2.75 3.33 | 3.61 2.96 3.35 | yes |
+| 10-27 | default | 1 | 3 | 1,978,131 / 1,916,743 | 2,148,781 / 2,102,088 | 1,839,812 / 1,885,251 | 1,809,005 / 1,876,647 | -2.4% | 1,828,646–1,849,859 | 2.39 2.72 3.26 | 2.70 2.76 3.23 | yes |
+| 10-27 | wide | hw | 3 | 358,934 / 352,850 | 370,326 / 359,382 | 489,011 / 493,997 | 496,816 / 500,210 | -1.0% | 488,432–490,133 | 2.36 2.68 3.20 | 2.68 2.87 3.15 | yes |
+| 10-27 | wide | 1 | 3 | 468,878 / 452,765 | 483,154 / 470,194 | 488,947 / 498,470 | 496,244 / 503,205 | -1.9% | 488,096–490,831 | 2.28 2.77 3.11 | 2.48 2.59 2.95 | yes |
+| 10-29 | default | hw | 3 | 1,689,099 / 1,631,923 | 1,830,632 / 1,762,838 | 2,167,877 / 2,186,357 | 2,155,040 / 2,185,478 | -0.8% | 2,156,785–2,180,192 | 2.37 2.43 2.53 | 3.45 2.73 2.62 | yes |
+| 10-29 | default | 1 | 3 | 2,294,203 / 2,199,807 | 2,524,528 / 2,433,463 | 2,164,914 / 2,189,688 | 2,147,524 / 2,184,439 | -1.1% | 2,162,226–2,172,958 | 2.34 2.43 2.48 | 2.57 2.49 2.50 | yes |
+| 10-29 | wide | hw | 3 | 428,498 / 412,118 | 440,153 / 419,734 | 584,416 / 577,441 | 586,413 / 586,859 | +1.2% | 583,784–585,169 | 2.44 2.81 2.67 | 2.61 2.85 2.74 | yes |
+| 10-29 | wide | 1 | 3 | 553,905 / 528,388 | 573,648 / 549,824 | 586,031 / 583,453 | 591,909 / 589,334 | +0.4% | 585,037–586,643 | 2.14 2.46 2.60 | 2.40 2.47 2.57 | yes |
+| 11-05 | default | hw | 3 | 1,113,531 / 1,015,967 | 1,180,604 / 1,066,996 | 1,389,248 / 1,333,437 | 1,384,957 / 1,340,543 | +4.2% | 1,385,479–1,392,027 | 1.16 1.23 1.70 | 1.94 1.99 1.90 | yes |
+| 11-05 | default | 1 | 3 | 1,511,341 / 1,415,391 | 1,604,963 / 1,510,211 | 1,381,019 / 1,354,848 | 1,380,624 / 1,351,179 | +1.9% | 1,372,868–1,381,838 | 1.21 1.73 1.82 | 1.17 1.42 1.66 | yes |
+| 11-05 | wide | hw | 3 | 267,233 / 245,473 | 272,995 / 246,774 | 362,708 / 347,133 | 366,926 / 350,594 | +4.5% | 361,271–363,707 | 1.60 1.46 1.64 | 1.15 1.69 1.86 | yes |
+| 11-05 | wide | 1 | 3 | 338,984 / 318,838 | 347,117 / 326,158 | 361,178 / 347,860 | 364,218 / 351,289 | +3.8% | 360,759–361,219 | 1.12 1.16 1.49 | 1.20 1.30 1.36 | yes |
 
 **Noisy rows, rerun.**
 - **Trades 10-27 default/1** had a step-3 p10–p90 of 79,369–83,272 (4.8%). The
@@ -101,7 +127,16 @@ MBO_TABLE
 The cross-session deltas above mix the engine change with a day's worth of machine
 drift. So 10-29 was also run with both binaries back to back, same day, same gate:
 
-SAME_SESSION_TABLE
+| schema | graph | thr | step 1 old→new | step 2 old→new | step 3 old→new | step 5 old→new | load (old run, before) | load (new run, before) |
+|---|---|---|---|---|---|---|---|---|
+| trades | default | hw | 62,284 → 66,416 (+6.6%) | 63,044 → 67,460 (+7.0%) | 80,090 → 83,312 (+4.0%) | 79,675 → 83,700 (+5.1%) | 2.48 2.59 2.95 | 2.15 2.81 3.01 |
+| trades | default | 1 | 94,919 → 100,093 (+5.5%) | 95,183 → 102,374 (+7.6%) | 79,989 → 83,644 (+4.6%) | 80,706 → 83,986 (+4.1%) | 2.36 2.82 2.99 | 2.12 2.65 2.92 |
+| trades | wide | hw | 13,136 → 13,625 (+3.7%) | 13,209 → 13,650 (+3.3%) | 17,432 → 17,984 (+3.2%) | 17,620 → 18,213 (+3.4%) | 2.44 2.62 2.88 | 2.22 2.71 2.87 |
+| trades | wide | 1 | 16,710 → 17,638 (+5.6%) | 16,733 → 17,665 (+5.6%) | 17,516 → 18,083 (+3.2%) | 17,666 → 18,270 (+3.4%) | 2.44 2.81 2.87 | 2.21 2.40 2.64 |
+| mbo | default | hw | 1,634,309 → 1,689,099 (+3.4%) | 1,745,697 → 1,830,632 (+4.9%) | 2,120,848 → 2,167,877 (+2.2%) | 2,101,531 → 2,155,040 (+2.5%) | 2.25 2.30 2.50 | 2.37 2.43 2.53 |
+| mbo | default | 1 | 2,195,820 → 2,294,203 (+4.5%) | 2,439,636 → 2,524,528 (+3.5%) | 2,101,865 → 2,164,914 (+3.0%) | 2,089,632 → 2,147,524 (+2.8%) | 2.31 2.52 2.56 | 2.34 2.43 2.48 |
+| mbo | wide | hw | 410,835 → 428,498 (+4.3%) | 422,100 → 440,153 (+4.3%) | 564,997 → 584,416 (+3.4%) | 569,237 → 586,413 (+3.0%) | 2.37 2.45 2.49 | 2.44 2.81 2.67 |
+| mbo | wide | 1 | 524,105 → 553,905 (+5.7%) | 542,171 → 573,648 (+5.8%) | 569,726 → 586,031 (+2.9%) | 573,915 → 591,909 (+3.1%) | 2.31 2.76 2.72 | 2.14 2.46 2.60 |
 
 **Reversed order.** The A/B above always ran the old pin first. To rule out a position
 effect, three cells were rerun with the new pin first (`rerun/`):
@@ -127,7 +162,20 @@ B1 is native warm (cold in brackets), from `b1_nvda_results.md`. B2 is the new p
 "Best B2" is the fastest step and pool size for that cell. The SQL column is ENC-1751's
 warm rows/s: same-algorithm (two-pass stddev/variance, as krn) / one-pass.
 
-SIDE_BY_SIDE
+| schema | day | graph | B1 native warm (cold) | B2 step 3, 1 thr / hw | best B2 (step, thr) | B1 ÷ step 3 (1 thr) | B1 ÷ best B2 | SQL same-alg / one-pass |
+|---|---|---|---|---|---|---:|---:|---|
+| trades | 10-27 | default | 13.26M (12.09M) | 86,743 / 81,372 | 103,882 (step 2, 1) | 153× | 128× | 81,988 / 587,464 |
+| trades | 10-29 | default | 13.75M (12.12M) | 83,644 / 83,312 | 102,374 (step 2, 1) | 164× | 134× | 85,394 / 586,485 |
+| trades | 11-05 | default | 17.25M (13.70M) | 84,421 / 84,204 | 102,953 (step 2, 1) | 204× | 168× | 85,583 / 618,646 |
+| trades | 10-27 | wide | 13.26M (12.09M) | 17,932 / 17,850 | 18,095 (step 5, 1) | 739× | 733× | 22,783 / 40,281 |
+| trades | 10-29 | wide | 13.75M (12.12M) | 18,083 / 17,984 | 18,270 (step 5, 1) | 760× | 753× | 22,590 / 39,739 |
+| trades | 11-05 | wide | 17.25M (13.70M) | 18,696 / 17,879 | 18,876 (step 5, 1) | 923× | 914× | 22,614 / 39,960 |
+| mbo | 10-27 | default | 12.77M (11.28M) | 1,839,812 / 1,824,981 | 2,148,781 (step 2, 1) | 7× | 6× | — |
+| mbo | 10-29 | default | 12.84M (10.88M) | 2,164,914 / 2,167,877 | 2,524,528 (step 2, 1) | 6× | 5× | — |
+| mbo | 11-05 | default | 12.86M (11.91M) | 1,381,019 / 1,389,248 | 1,604,963 (step 2, 1) | 9× | 8× | — |
+| mbo | 10-27 | wide | 12.77M (11.28M) | 488,947 / 489,011 | 496,816 (step 5, hw) | 26× | 26× | — |
+| mbo | 10-29 | wide | 12.84M (10.88M) | 586,031 / 584,416 | 591,909 (step 5, 1) | 22× | 22× | — |
+| mbo | 11-05 | wide | 12.86M (11.91M) | 361,178 / 362,708 | 366,926 (step 5, hw) | 36× | 35× | — |
 
 **The verdict in one sentence:** B2 < B1 on every cell; on NVDA trades B1 is 128–168×
 faster than krn's best step on the default graph and 733–923× on the wide graph, and
@@ -158,9 +206,70 @@ iterations after 1 warm-up, each row under the same lock and load gate
 checked against their own first iteration, not against step 1 at the default history;
 they are diagnostics, never timing-table rows.
 
-ABLATION_TABLE
+| graph | taHistoryMax | step 3 rows/s (p10–p90) | µs/row | vs 1000 | load before → after |
+|---|---:|---:|---:|---:|---|
+| default | 1000 | 86,761 (86,711–86,976) | 11.53 | 1.00× | 0.90 1.35 1.61 → 1.06 1.36 1.61 |
+| default | 100 | 137,035 (136,328–137,494) | 7.30 | 1.58× | 0.90 3.95 7.66 → 0.92 3.81 7.56 |
+| default | 10 | 145,226 (144,793–146,446) | 6.89 | 1.67× | 0.92 3.81 7.56 → 1.02 3.73 7.49 |
+| default | 1 | 146,688 (145,859–147,242) | 6.82 | 1.69× | 1.02 3.73 7.49 → 1.09 3.61 7.39 |
+| wide | 1000 | 18,536 (18,507–18,562) | 53.95 | 1.00× | 1.09 3.61 7.39 → 1.29 2.97 6.79 |
+| wide | 100 | 70,804 (70,440–71,083) | 14.12 | 3.82× | 1.29 2.97 6.79 → 1.25 2.83 6.64 |
+| wide | 10 | 96,974 (96,050–97,379) | 10.31 | 5.23× | 1.25 2.83 6.64 → 1.38 2.76 6.54 |
+| wide | 1 | 99,574 (98,723–100,034) | 10.04 | 5.37× | 1.38 2.76 6.54 → 1.30 2.67 6.45 |
 
-PROFILE_SECTION
+**What the ablation shows.**
+- **Default graph.** The history is 41% of step 3's per-row time: 11.53 µs at 1000 values
+  against 6.82 µs at 1. Cutting it to 100 values already recovers most of that (7.30 µs).
+  At 1 value, step 3 runs at about 147k rows/s, about what the MSFT sample measured.
+  The sample's history never filled, which is why step 3 lost speed on real volume
+  (ENC-1641 §7, hypothesis 1, now measured).
+- **Wide graph.** The history is 81% of the time: 54 µs at 1000 values against 10 µs at 1.
+  The wide graph's `median` sorts a copy of the 1000 values on every delivery.
+- **Even at 1 value, B1 is still about 94× faster** on 10-29 (13.75M vs 147k).
+
+The default-graph row at 1000 was taken twice. The first run's 1-minute load went from
+0.80 to 8.51 during the row, and its p10–p90 was 46,419–55,835 (kept as
+`default-hist-1000-disturbed.txt`). The rerun is the row shown.
+
+### 5.2 Stack samples (gdb)
+
+`prof.sh`: the same binary built with `-g -fno-omit-frame-pointer` (`build-prof`), step 3
+only, 10-29 trades, 1 pool thread on CPUs 2,3, under the lock. The ingress thread's stack
+was sampled 150 times per graph with `gdb -p … bt 40`, about one sample every 10 s.
+Each sample was classified by what the thread was doing (`profagg.py`; first match wins):
+
+| where the ingress thread was | default graph | wide graph |
+|---|---:|---:|
+| Dispatcher builtins over the 1000-value field history (`computeAndStoreAtomics`) | 45 (30%): mean 24, stddev 21 | 122 (81%): **median 97**, mean 7, variance 5, sum 4, stddev 4, min 2, max 2, range 1 |
+| history copy, deque → vector (`Dispatcher.cpp:358`), and the history lookup/push | 17 (11%) | 2 (1%) |
+| DAG and delivery: Listener, nodes, Strand, `StreamValue`/`ArgValue` copies, the capture sink | 65 (43%) | 19 (13%) |
+| AtomicStore write: keys and variant assign | 15 (10%) | 5 (3%) |
+| the graph's `Worker(sum)` (volume) over its own 1000-value window (`MAX_ACC`) | 8 (5%) | 2 (1%) |
+
+**What the samples show.**
+- **The two instruments agree.** The parts that depend on `taHistoryMax` (builtins plus
+  history copy) are 41% of the default graph's samples, and the ablation says 41%. On
+  the wide graph they are 82%, and the ablation says 81%.
+- **The harness's capture sink is not where the time goes.** `CaptureSink` appears
+  anywhere on the stack in 3 of 150 default-graph samples and 1 of 150 wide-graph
+  samples, and never within the innermost four frames. That answers ENC-1641 §7's
+  hypothesis 2 (the step-3 slowdown is the harness's capture buffers): no.
+- **The cause.** ENC-1634 removed the per-call listener-map copy. What remains is
+  structural. For each record, each listened field (price and size):
+  - copies its whole history into a fresh vector;
+  - re-runs every subscribed builtin over all of it, so mean and stddev are O(1000) per
+    delivery rather than O(1) incremental.
+
+  The wide graph adds a sort of 1000 values per delivery for `median`.
+
+**Limits.**
+- A gdb sampler is not `perf`: 150 samples per graph, attached about every 10 s. Each
+  attach stops the process, so the samples have low resolution and are not
+  cycle-weighted.
+- With n = 150, a 30% share has a 95% interval of about ±7 points.
+- `perf` would need `sudo dnf install perf`; nobody installed it for this ticket.
+- One sampler run hung inside gdb for 3 h 44 min and was killed; its 18 samples are kept
+  in `prof-default-hung/` and are not used. Each gdb sample now has a 20 s kill timeout.
 
 ## 6. Krn output bytes for ENC-1751
 
@@ -190,7 +299,15 @@ reruns, the 12 dumps and the 8 ablation rows.
 new pin, each under the lock. Red means exit 1, a `MISMATCH` line and
 `falsify: applied` (`run_b2.sh`'s rule). `falsify/summary.txt`:
 
-FALSIFY_TABLE
+| schema | day | default (ulp drop swap store readkey) | wide | total |
+|---|---|---|---|---|
+| trades | 10-27 | 5/5 red | 5/5 red | 10/10 |
+| trades | 10-29 | 5/5 red | 5/5 red | 10/10 |
+| trades | 11-05 | 5/5 red | 5/5 red | 10/10 |
+| mbo | 10-27 | 5/5 red | 5/5 red | 10/10 |
+| mbo | 10-29 | 5/5 red | 5/5 red | 10/10 |
+| mbo | 11-05 | 5/5 red | 5/5 red | 10/10 |
+| **all** | | | | **60/60** |
 
 ## 8. Commands
 
