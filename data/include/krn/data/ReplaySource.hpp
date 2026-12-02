@@ -48,10 +48,17 @@
 // ORDER. The store returns rows ordered by (symbol, ts_event, provider_seq).
 // `replay` opens one stream per symbol and merges them on
 // (ts_event, provider_seq), ties going to the symbol listed first in the
-// selection, so the order is total and the same on every run. Rows of one
-// venue message stay adjacent, which is what the adapter's one-message-one-
-// frame grouping needs. A stream that returns a row behind the previous one
-// is a finding, never silently re-sorted.
+// selection. The rows of one venue message — one symbol's (ts_event,
+// provider_seq) — are taken together and put in an order defined by their own
+// content, because the store's ORDER BY does not order them and ClickHouse may
+// return sort-key ties differently on two reads. So the order is total and
+// does not depend on the read. A message's rows stay adjacent, which is what
+// the adapter's one-message-one-frame grouping needs. A stream that returns a
+// row behind the previous one is a finding, never silently re-sorted.
+//
+// CONFIG. `Options::engine` is the Dispatcher's config and the plugins'; its
+// parked keys are dispatched after `registerWith`, as krn_host does, so a
+// plugin runs on the same `market.source.*` / `flow.*` settings as live.
 //
 // NOT HERE: choosing the range, the kind or the warm-up (the planner,
 // ENC-1772); building the tree, capturing at the Responder and filtering to

@@ -6,6 +6,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -283,6 +284,12 @@ ReplaySource::ReplaySource(Options opts) : cfg_(std::move(opts.engine)) {
       if (!p) throw std::invalid_argument("ReplaySource: a null plugin");
       p->registerWith(regs);
     }
+    // As krn_host does (load -> registerWith -> dispatchPendingKeys): config
+    // keys parked while `engine` was loaded reach the plugins' namespaces
+    // (`market.source.*`, `flow.*`) only now, so replay runs the plugin on
+    // the same settings live does. Then warn about what nobody claimed.
+    cfg_.dispatchPendingKeys();
+    cfg_.reportUnclaimedKeys();
 
     applier_ = std::make_unique<feed::IngressApplier>(dispatcher_.get(), market_->orderBooks(),
                                                       market_->flowObservers());

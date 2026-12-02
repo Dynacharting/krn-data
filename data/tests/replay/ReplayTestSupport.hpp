@@ -17,6 +17,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <span>
 #include <string>
@@ -59,6 +60,10 @@ public:
   std::size_t batchRows = 4096;
   std::set<std::string> incomplete;   // symbols whose isComplete says no
   bool keepOrder = false;             // true: do NOT sort (the out-of-order case)
+  // Non-zero: each select returns the rows of one (ts_event, provider_seq) in
+  // a permuted order, as ClickHouse may (sort-key ties are unordered). Seeded,
+  // so a test chooses the permutation; no clock.
+  std::uint32_t shuffleTiesSeed = 0;
 
   void addTrades(std::vector<TickRecord> rows) {
     for (auto& r : rows) trades_[symbols_.name(r.header.symbolId)].push_back(r);
@@ -125,8 +130,27 @@ private:
   }
 
   template <typename Rec>
-  arrow::Status chunk(const std::vector<Rec>& rows, const Selection& sel,
+  std::vector<Rec> tiesShuffled(std::vector<Rec> rows) const {
+    if (shuffleTiesSeed == 0) return rows;
+    std::mt19937 rng(shuffleTiesSeed);
+    std::size_t i = 0;
+    while (i < rows.size()) {
+      std::size_t j = i + 1;
+      while (j < rows.size() && rows[j].header.tsEventNs == rows[i].header.tsEventNs &&
+             rows[j].header.providerSeq == rows[i].header.providerSeq) {
+        ++j;
+      }
+      std::shuffle(rows.begin() + static_cast<std::ptrdiff_t>(i),
+                   rows.begin() + static_cast<std::ptrdiff_t>(j), rng);
+      i = j;
+    }
+    return rows;
+  }
+
+  template <typename Rec>
+  arrow::Status chunk(const std::vector<Rec>& stored, const Selection& sel,
                       std::vector<CanonicalBatch>& out) const {
+    const std::vector<Rec> rows = tiesShuffled(stored);
     std::vector<Rec> part;
     for (const auto& r : rows) {
       if (r.header.tsEventNs < sel.range.fromNs || r.header.tsEventNs >= sel.range.toNs) continue;
