@@ -255,7 +255,7 @@ TEST_F(RegionBatchTest, ColdBucketVerdictsStayByteIdentical) {
 
 TEST_F(RegionBatchTest, ARawFieldAndAComputedFieldShareAnEngineByteIdentically) {
   // lastPrice is delivered raw; macd_line is written by the market plugin's
-  // tick computer, which needs 300 records: the second widens, the first
+  // tick computer, which needs 299 records: the second widens, the first
   // does not, and both read one plugin.
   store({{0, 10}, {10, 20}, {20, 30}});
   opts.engine.taHistoryMax = 300;
