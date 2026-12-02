@@ -1241,6 +1241,15 @@ and a **falsification case** `krn_replay_parity_wallclock` registered `WILL_FAIL
 with the event-time driver disabled and **asserts the mutation applied** — a no-op mutation
 reads exactly like a passing gate.
 
+**As built (ENC-1776; chart-fill SPEC §2.5, D-o, M13).** `krn_replay_parity` compares the
+live engine shape (a pooled Dispatcher, a strand per request, JSON ticks through `onTick`)
+against the replay shape (no pool, `TickRecord`s through `onRecord`), engine only (D-e). It
+does not drive `ReplaySource`: that feeds market rows only through the market plugin (M13), so
+an engine-only tree would get none. The gate decodes the committed recording
+(`data/tests/fixtures/feedsim/`) itself, and diffs the Responder capture per request,
+watermarks included. The falsification stamps live ticks with the wall clock and asserts
+every tick was mutated. `Interval` is no longer live-only: under D-f it runs on event time.
+
 Known non-determinism to pin first: deep pull nodes (C11), `Interval`-clocked graphs
 (**resolved: `Interval` is live-only and excluded from replay and research** — it is a
 wall-clock cadence by construction; formerly Q13), and multi-symbol graphs where

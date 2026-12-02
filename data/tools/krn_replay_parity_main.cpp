@@ -253,6 +253,9 @@ std::vector<Request> requestsFor(const std::string& sym) {
       {k + R"("field":"price","node":{"type":"BucketTime","ms":2000,"child":{"type":"AtomicAccessor","streamKey":")" +
            sym + R"(","field":"size"}}})",
        true},
+      // `Interval` on event time (D-f): unkeyed, so not counted as windowed
+      {k + R"("field":"price","node":{"type":"Interval","ms":1000,"child":{"type":"Expr","expr":{"ref":"value"}}}})",
+       false},
       // a two-input join on one strand
       {k + R"("field":"price","node":{"type":"Aggregate","arity":2,"fn":"sum","inputs":[{"type":"Listener","streamKey":")" +
            sym + R"(","field":"price"},{"type":"Listener","streamKey":")" + sym +
