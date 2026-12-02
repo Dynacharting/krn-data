@@ -216,7 +216,8 @@ std::vector<Found> nameConstructs(const std::vector<Token>& t) {
       const std::string w = lower(k.text);
       // `IN (`, `AND (`, `OVER (` are keywords before a parenthesis, not calls.
       static const std::unordered_set<std::string> kNotCalls = {
-          "in", "and", "or", "not", "over", "using", "values", "exists", "as", "on"};
+          "in", "and", "or", "not", "over", "using", "values", "exists", "as", "on",
+          "from", "where", "prewhere", "join", "select", "window", "by", "union", "all"};
       const bool call =
           i + 1 < t.size() && punct(t[i + 1], "(") && kNotCalls.count(w) == 0;
       if (w == "select") {
@@ -247,9 +248,12 @@ std::vector<Found> nameConstructs(const std::vector<Token>& t) {
         continue;
       }
       if (w == "over" || w == "window") add("window function (" + k.text + ")", clause);
-      else if (w == "group") add("GROUP BY", clause);
-      else if (w == "having") add("HAVING", clause);
-      else if (w == "limit" || w == "offset" || w == "fetch") add("LIMIT (" + k.text + ")", clause);
+      else if (w == "group") { clause = "GROUP BY clause"; add("GROUP BY", clause); }
+      else if (w == "having") { clause = "HAVING clause"; add("HAVING", clause); }
+      else if (w == "limit" || w == "offset" || w == "fetch") {
+        clause = "LIMIT clause";
+        add("LIMIT (" + k.text + ")", clause);
+      }
       else if (w == "as") add("computed column (AS)", clause);
       else if (w == "join" || w == "array") add("JOIN (" + k.text + ")", clause);
       else if (w == "union" || w == "intersect" || w == "except") add("set operation (" + k.text + ")", clause);
