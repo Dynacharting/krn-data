@@ -225,6 +225,93 @@ TEST(ReplaySource, TheMsftSampleBookEventsReplayedTwiceIsByteIdentical) {
   EXPECT_TRUE(a.bytes == b.bytes);
   EXPECT_FALSE(a.io.any());
   EXPECT_FALSE(b.io.any());
+
+  // The store returns a message's rows in any order (ClickHouse sort-key
+  // ties); the replay must not care. Two different permutations of every
+  // tied group, against the unpermuted run.
+  for (std::uint32_t seed : {1u, 7u}) {
+    l1.shuffleTiesSeed = seed;
+    const RunResult s = runOnce(l1, sel, /*book=*/true);
+    EXPECT_EQ(s.stats.rows, n);
+    EXPECT_TRUE(s.bytes == a.bytes) << "tie permutation " << seed << " changed the output";
+  }
+}
+
+// The gate discriminates: one row of one message changed by one price unit
+// (1e-9) changes the captured bytes. Without this, "identical" could mean
+// "insensitive".
+TEST(ReplaySource, OneChangedRowChangesTheCapturedBytes) {
+  const std::string dbn = std::string(KRN_DATA_SAMPLE_DIR) + "/xnas-itch-20220610.mbo.dbn";
+  ASSERT_TRUE(std::filesystem::exists(dbn)) << dbn << " is missing; fails rather than skips.";
+  Selection sel{{"MSFT"}, TimeRange{0, std::numeric_limits<std::int64_t>::max()},
+                RecordKind::BookEvent, {}};
+  std::string base;
+  for (int variant = 0; variant < 2; ++variant) {
+    SymbolTable syms, venues;
+    auto dec = replaytest::decodeDbnFile(dbn, syms, venues);
+    ASSERT_TRUE(dec.ok()) << dec.status().ToString();
+    if (variant == 1) {
+      bool changed = false;
+      for (auto& r : dec->book) {
+        if (r.action == BookAction::Trade && r.orderId == 0 && r.price != kNoPrice) {
+          r.price += 1;   // one aggressor (T) row, one unit
+          changed = true;
+          break;
+        }
+      }
+      ASSERT_TRUE(changed) << "the sample has a T row to change";
+    }
+    MemL1Store l1(syms, venues);
+    l1.addBook(std::move(dec->book));
+    const RunResult r = runOnce(l1, sel, /*book=*/true);
+    ASSERT_GT(r.values, 0u);
+    if (variant == 0) base = r.bytes;
+    else EXPECT_FALSE(r.bytes == base) << "a changed row left the capture unchanged";
+  }
+}
+
+// Parked config keys reach the plugin, as in krn_host (load -> registerWith
+// -> dispatchPendingKeys). A field map whose price alias matches nothing
+// silences the market computer's TA values while the raw field still flows.
+TEST(ReplaySource, ConfigKeysReachThePluginAsInLive) {
+  Scratch scratch;
+  const std::string ini = scratch.dir() + "/replay.conf";
+  {
+    std::ofstream f(ini);
+    f << "market.source.priceFields=noSuchField\n";
+  }
+  auto countsWith = [&](bool useIni) {
+    SymbolTable syms, venues;
+    MemL1Store l1(syms, venues);
+    std::vector<TickRecord> v;
+    for (int i = 1; i <= 60; ++i) {
+      v.push_back(trade(syms, venues, "AAA", i * 1'000'000'000LL, static_cast<std::uint64_t>(i),
+                        (100 + i) * 1'000'000'000LL, 10));
+    }
+    l1.addTrades(v);
+    ReplaySource::Options o;
+    if (useIni) EXPECT_TRUE(o.engine.loadFromFile(ini));
+    ReplaySource src(std::move(o));
+    struct Count final : INode {
+      int n = 0;
+      void onValue(const StreamValue&) override { ++n; }
+      void shutdown() noexcept override {}
+    };
+    auto macd = std::make_shared<Count>();
+    auto last = std::make_shared<Count>();
+    src.dispatcher().registerListener("AAA", "macd_line", macd);
+    src.dispatcher().registerListener("AAA", "lastPrice", last);
+    auto st = src.replay(l1, Selection{{"AAA"}, TimeRange{0, 1'000'000'000'000LL},
+                                       RecordKind::Trade, {}});
+    EXPECT_TRUE(st.ok()) << st.status().ToString();
+    return std::make_pair(macd->n, last->n);
+  };
+  const auto def = countsWith(false);
+  const auto cfg = countsWith(true);
+  EXPECT_GT(def.first, 0) << "default field map: the computer derives macd_line";
+  EXPECT_EQ(def.second, 60);
+  EXPECT_EQ(cfg.first, 0) << "market.source.priceFields was not dispatched to the plugin";
+  EXPECT_EQ(cfg.second, 60) << "the raw field still flows";
 }
 
 // ---------------------------------------------------------------------------
