@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <deque>
 #include <exception>
+#include <iostream>
 #include <mutex>
 #include <set>
 #include <string_view>
@@ -169,7 +170,7 @@ arrow::Result<FillRequest> parseFillRequest(const std::string& text, std::string
   }
 
   const auto rg = doc.FindMember("ranges");
-  if (rg != doc.MemberEnd()) {
+  if (rg != doc.MemberEnd() && !rg->value.IsNull()) {   // protojson: null is absent
     if (!rg->value.IsArray()) return arrow::Status::Invalid("'ranges' is not an array");
     std::size_t i = 0;
     for (const auto& r : rg->value.GetArray()) {
@@ -203,8 +204,7 @@ const char* fillErrorCodeName(FillErrorCode c) noexcept {
 }
 
 FillErrorCode fillErrorCodeFor(const arrow::Status& st) noexcept {
-  if (st.IsInvalid() || st.IsNotImplemented()) return FillErrorCode::Rejected;
-  return FillErrorCode::Failed;
+  return isRequestError(st) ? FillErrorCode::Rejected : FillErrorCode::Failed;
 }
 
 std::string encodeFillError(const std::string& reqId, const std::string& stream,
@@ -354,6 +354,8 @@ struct FillServer::Impl {
   FillServerOptions opts;
 
   net::io_context ioc{1};
+  bool closing = false;   // the network thread's own: set by stop()'s close step
+  std::uint64_t acceptErrors = 0;   // the network thread's own
   std::optional<tcp::acceptor> acceptor;
   std::thread ioThread;
   std::thread worker;
@@ -367,7 +369,7 @@ struct FillServer::Impl {
   bool started = false;
   std::uint64_t servedCount = 0;
 
-  std::mutex sessionsMu;
+  mutable std::mutex sessionsMu;
   std::vector<std::weak_ptr<Session>> sessions;
 
   void doAccept();
@@ -405,7 +407,10 @@ public:
       if (self->closed_) return;
       self->closed_ = true;
       self->gone_ = true;
-      self->out_.clear();
+      // Keep the front frame while a write is in flight: the write still
+      // refers to it until its handler runs.
+      self->out_.erase(self->out_.begin() + (self->writing_ && !self->out_.empty() ? 1 : 0),
+                       self->out_.end());
       beast::error_code ec;
       beast::get_lowest_layer(self->ws_).socket().shutdown(tcp::socket::shutdown_both, ec);
       beast::get_lowest_layer(self->ws_).socket().close(ec);
@@ -436,7 +441,7 @@ private:
     ws_.async_write(net::buffer(out_.front()),
                     [self = shared_from_this()](beast::error_code ec, std::size_t) {
                       self->writing_ = false;
-                      if (ec) {
+                      if (ec || self->closed_) {
                         self->closed_ = true;
                         self->gone_ = true;
                         self->out_.clear();
@@ -460,7 +465,27 @@ private:
 
 void FillServer::Impl::doAccept() {
   acceptor->async_accept(net::make_strand(ioc), [this](beast::error_code ec, tcp::socket sock) {
-    if (ec) return;  // closed by stop(), or a transient error: stop() is the only closer
+    if (closing || !acceptor->is_open()) {
+      // stop() has closed every connection it knows of; one accepted in the
+      // same instant is closed here, so nothing keeps run() alive.
+      beast::error_code ignored;
+      sock.close(ignored);
+      return;
+    }
+    if (ec) {
+      // A transient accept error (out of descriptors, an aborted handshake)
+      // never ends the loop: the listening socket stays open, so a server
+      // that stopped accepting would leave clients hanging at the upgrade.
+      // Logged at the 1st, 2nd, 4th, 8th... consecutive error, not each one.
+      ++acceptErrors;
+      if ((acceptErrors & (acceptErrors - 1)) == 0) {
+        std::cerr << "krn_fill: accept: " << ec.message() << " (" << acceptErrors
+                  << " in a row)\n";
+      }
+      net::post(ioc, [this] { doAccept(); });
+      return;
+    }
+    acceptErrors = 0;
     auto s = std::make_shared<Session>(std::move(sock), *this);
     {
       std::lock_guard lk(sessionsMu);
@@ -577,6 +602,7 @@ void FillServer::stop() {
   // socket left, every pending operation completes and `run()` returns, so
   // nothing outlives the io_context.
   net::post(m.ioc, [&m] {
+    m.closing = true;
     beast::error_code ec;
     m.acceptor->close(ec);
     std::lock_guard lk(m.sessionsMu);
@@ -592,6 +618,15 @@ std::uint16_t FillServer::port() const noexcept { return impl_->boundPort.load()
 std::size_t FillServer::pending() const {
   std::lock_guard lk(impl_->mu);
   return impl_->queue.size() + (impl_->inFlight ? 1 : 0);
+}
+
+std::size_t FillServer::connections() const {
+  std::lock_guard lk(impl_->sessionsMu);
+  std::size_t n = 0;
+  for (const auto& w : impl_->sessions) {
+    if (auto s = w.lock(); s && !s->closed()) ++n;
+  }
+  return n;
 }
 
 std::uint64_t FillServer::served() const {

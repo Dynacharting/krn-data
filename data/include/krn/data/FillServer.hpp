@@ -17,8 +17,11 @@
 // THE WIRE (embassy -> krn_fill, ENC-1782 is the client). JSON text frames.
 // Scalars, KeyRanges and StreamKeys are in protojson's mapping of treaty
 // `dataplane.v1` (camelCase, int64/uint64 as decimal strings, enums by name),
-// so the `header.keys`, `end` and `error` objects unmarshal as treaty
-// messages with no translation.
+// so the `region` frame's `keys` and the `end` and `error` objects unmarshal
+// as treaty messages ([]StreamKey, RegionEnd, RegionError) with no
+// translation. The `region` and `region-records` frames carry `reqId` only;
+// the client (embassy) adds the stream and manifest hash it holds for that
+// request when it builds treaty's RegionHeader.
 //
 //   request   {"type":"region-request",
 //              "reqId":"…",                       non-empty
@@ -45,9 +48,13 @@
 //
 //   or        {"type":"region-error","error":<treaty RegionError>}
 //     code REGION_ERROR_CODE_UNFILLABLE  the tree cannot be filled (D-l, D-o)
-//          REGION_ERROR_CODE_REJECTED    malformed request, a tree that does
-//                                        not build, a key not readable yet
-//          REGION_ERROR_CODE_FAILED      the store or evaluator failed
+//          REGION_ERROR_CODE_REJECTED    the request's own fault: a malformed
+//                                        frame or range, a tree that does not
+//                                        build, a key not readable yet
+//                                        (`isRequestError`)
+//          REGION_ERROR_CODE_FAILED      anything else: the store (a re-ingest
+//                                        racing the read included), the
+//                                        replay, the process; may be retried
 //     DATA_GAP is never sent (ENC-1808). A region-error ends the request.
 //
 // Every frame of one reply goes to the connection that asked, in order, and
@@ -79,8 +86,10 @@
 namespace krn::data {
 
 // The base port: `KRN_FILL_PORT` if set, else 4001 + STACK_PORT_OFFSET. 4001
-// is in no stack's table, and differs from every base there by more than any
-// offset in use.
+// is in no stack's table. It is 1 mod 10 while `wt.mjs` reserves offsets in
+// multiples of 10, so a reserved stack never lands on another's krn_fill port
+// through the bases that end in 0 (krn's 4000 included); a hand-set offset
+// that is not a multiple of 10 can collide, as any base can.
 constexpr std::uint16_t kFillBasePort = 4001;
 
 // One parsed region request.
@@ -131,14 +140,21 @@ public:
   // Binds, listens and starts the network and worker threads. Invalid when
   // the address cannot be bound.
   arrow::Status start();
-  // Stops accepting, closes every connection, finishes the evaluation in
-  // flight and drops the queue. Idempotent; the destructor calls it.
+  // Waits for the evaluation in flight (it cannot be cancelled), drops the
+  // queue, then closes the listener and every connection. A reply not yet
+  // written when its connection closes is cut off: it never ends in a
+  // region-end, so the client drops it whole (treaty "ONE REPLY, ONE INGEST")
+  // and treats the lost connection as FAILED, as for every queued request.
+  // Idempotent; the destructor calls it.
   void stop();
 
   std::uint16_t port() const noexcept;
   // Requests queued or being evaluated, over every connection.
   std::size_t pending() const;
+  // Open connections (accepted and not yet seen to close).
+  std::size_t connections() const;
   // Evaluations finished (answered with a reply or an error), since start.
+  // A queued request whose connection closed before its turn is not one.
   std::uint64_t served() const;
 
   struct Impl;

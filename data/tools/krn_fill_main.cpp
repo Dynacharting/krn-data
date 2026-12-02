@@ -94,7 +94,9 @@ int main(int argc, char** argv) {
     std::cerr << "krn_fill: " << st.ToString() << "\n";
     return kCouldNotRun;
   }
-  std::cout << "krn_fill: listening on " << opts.bind << ":" << server.port() << std::endl;
+  const bool v6 = opts.bind.find(':') != std::string::npos;
+  std::cout << "krn_fill: listening on " << (v6 ? "[" : "") << opts.bind << (v6 ? "]" : "")
+            << ":" << server.port() << std::endl;
 
   int sig = 0;
   sigwait(&stopSigs, &sig);
