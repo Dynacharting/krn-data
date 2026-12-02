@@ -65,12 +65,18 @@
 // A RECORD MAY BE KEYED JUST BELOW `lo`: the bucket straddling the lower edge
 // (ruling above; treaty's wording is ENC-1877).
 //
-// KEYS. Only the event-time key is read today: its value is the bucket start,
-// `bucketStartMs * 1'000'000` ns (OutputKey::eventTimeBucket). No output at
-// this engine pin carries a non-event-time key's value, so a tree that
-// declares one, or a range that names one, is refused NotImplemented naming
-// ENC-1876, which plugs the ENC-1834 carrier into `readOutputKey` — the one
-// place keys are read. Nothing here names a node type, a field or a chart.
+// KEYS (ENC-1876). Every declared key's value is read from the ENC-1834
+// carrier, `StreamValue::keys`, by the key's name and in its declared dtype,
+// in `readOutputKey` — the one place keys are read. At the capture point the
+// Responder has rewritten that carrier to the full key tuple (the event-time
+// key as int64 ns of its bucket start) or to nothing when a declared key had
+// no valid value; a declared key with no valid value is a finding, never a
+// dropped or kept record. Every named range is applied by `regionKeepsKey`:
+// a gridded key's record is in the region when its bucket's span overlaps
+// [lo, hi] (ruling on ENC-1774, option 1), an ungridded key's when its value
+// lies in [lo, hi]. Only the event-time range reaches L1 (D-l: no per-key
+// pushdown); the others filter the outputs at the end. Nothing here names a
+// node type, a field or a chart.
 //
 // NO WALL CLOCK. Every bound is event time from the request and from L1's own
 // ingest record (D-f).
@@ -155,8 +161,9 @@ struct RegionEvaluatorOptions {
 
 // Evaluates one region. Status errors: Invalid for a malformed request or
 // range, or a tree that does not build (with the build's message), or when
-// the process is not the fill process; NotImplemented for a non-event-time key
-// (ENC-1876); the store's own errors and findings, passed through.
+// the process is not the fill process; a finding when an output lacks a
+// declared key's valid value; the store's own errors and findings, passed
+// through.
 arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionRequest& req,
                                            const RegionEvaluatorOptions& opts);
 
@@ -165,10 +172,18 @@ arrow::Result<RegionResult> evaluateRegion(const IL1Store& l1, const RegionReque
 // both edges, so a bucket straddling `lo` is kept). Overflow-safe for any lo.
 bool regionKeepsBucket(std::int64_t v, std::int64_t grid, std::int64_t lo, std::int64_t hi);
 
+// The output-key filter for ANY ordered key, in its declared dtype: a gridded
+// key keeps the bucket [v, v + grid) when it overlaps the inclusive [lo, hi]
+// (as `regionKeepsBucket`), an ungridded key keeps v when lo <= v <= hi. The
+// arms of v, lo, hi and the grid must match the key's dtype (the evaluator
+// checks the request and `readOutputKey` the value before this is asked).
+bool regionKeepsKey(const OutputKey& key, const OutputKeyScalar& v, const OutputKeyScalar& lo,
+                    const OutputKeyScalar& hi);
+
 // THE ONE PLACE AN OUTPUT'S KEY VALUES ARE READ: one value per key, in
-// `keys` order. The event-time key is the bucket start in ns; an output with
-// no bucket stamp is a finding. Any other key is NotImplemented until
-// ENC-1876 reads the ENC-1834 carrier here.
+// `keys` order, each found by name on the ENC-1834 carrier `sv.keys`. A
+// declared key that is absent, whose arm does not match its dtype, or whose
+// FLOAT64 value is not finite, is a finding.
 arrow::Result<std::vector<OutputKeyScalar>> readOutputKey(const std::vector<OutputKey>& keys,
                                                           const StreamValue& sv);
 
