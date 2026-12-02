@@ -219,6 +219,9 @@ add_library(krn_data_replay STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/RegionEvaluator.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/FillProcess.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/FillProcess.hpp"
+  # ENC-1775: the krn_fill server (WebSocket JSON, one evaluation at a time).
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/FillServer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/FillServer.hpp"
 )
 target_include_directories(krn_data_replay PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(krn_data_replay PUBLIC krn_data krn_connector_market)
@@ -238,6 +241,13 @@ krn_apply_warnings(krn_replay)
 add_executable(krn_region "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_region_main.cpp")
 target_link_libraries(krn_region PRIVATE krn_data_replay)
 krn_apply_warnings(krn_region)
+
+# krn_fill -- the chart fill's region server (ENC-1775; chart-fill SPEC D-e):
+# its own process, apart from live krn. Wire and port contract:
+# include/krn/data/FillServer.hpp, tools/krn_fill_main.cpp.
+add_executable(krn_fill "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_fill_main.cpp")
+target_link_libraries(krn_fill PRIVATE krn_data_replay)
+krn_apply_warnings(krn_fill)
 
 # ---------------------------------------------------------------------------
 # krn_b2_bench -- B2, rows/sec through the DAG per step (ENC-1487).
