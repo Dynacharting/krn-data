@@ -782,8 +782,12 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       // lower edge read satisfied). So a pending end read in a group of more
       // than one is not its own verdict: the tree starts again alone, from
       // this start, as it would have been evaluated (the answer and the
-      // stats are its own). The extra records can only turn the read
-      // pending, never satisfied, so a satisfied one here is its own.
+      // stats are its own). A satisfied read here is taken as its own: the
+      // nodes that carry a silence (krn ENC-1902: Filter, Switch, GroupSplit,
+      // Aggregate) stay pending for the rest of the replay once a satisfied
+      // read is followed by a silence, so extra records cannot turn their
+      // pending back to satisfied. A node type that could would need this
+      // retry for every verdict.
       std::vector<std::string> unreported;
       const auto endRead = eng->warmth(s, t.needCount, &unreported);
       if (endRead == Engine::Warmth::Unreported) {

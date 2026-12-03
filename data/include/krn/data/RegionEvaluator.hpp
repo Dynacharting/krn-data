@@ -54,10 +54,10 @@
 //      value's time, so after a gap one row does not carry a hand-on through
 //      a chain of windows. A bucket's answer, and whether it is no data,
 //      does not depend on how wide the request is, with ONE exception (5b):
-//      a wider request replays further, and if that later stretch leaves the
-//      second ledger read pending with no earlier window left to widen to,
-//      the whole segment is no data, buckets a narrower request answers
-//      included. Only toward no data, never a different value (ENC-1933).
+//      the second ledger read pending with no earlier window left to widen
+//      to makes the whole segment no data, and a wider request (at either
+//      edge) can reach that verdict where a narrower one answers. Only
+//      toward no data, never a different value (ENC-1933).
 //   5a. WARM/COLD (ENC-1901, krn ENC-1839, M4). Every output carries
 //      `StreamValue::warm`. A region bucket (inside the region, at or after
 //      the ledger's warm boundary) that holds ANY cold output is COLD. While
@@ -78,12 +78,16 @@
 //      again. When the run's start is reached and it is still pending, the
 //      segment's region buckets are all NO DATA (not-ingested; D-p, D-s (ii)),
 //      since the ledger names no bucket. `unreported` is UNFILLABLE.
-//      WIDTH: "the replay's last record" moves with the request's upper end
-//      (the tail and the read-on of 5), so this, and only this, can make
-//      no data depend on the request's width: a pending silence past a
-//      narrow request's last record, read by a wider one, makes the wider
-//      one's whole segment no data where the narrow one answers. It never
-//      changes a returned value. Pinning the verdict to buckets is ENC-1933.
+//      WIDTH: this, and only this, can make no data depend on the request's
+//      width, at either edge. Upper: "the replay's last record" moves with
+//      the request's upper end (the tail and the read-on of 5), so a wider
+//      request can read a silence past a narrow one's last record. Lower: a
+//      region starting at the run's start has no window to widen to, so a
+//      silence after its lower edge (a GroupSplit child built after it, say)
+//      stays pending, where a narrower region starting later widens past it.
+//      Either way the wider request's whole segment is no data where the
+//      narrow one answers. It never changes a returned value. Pinning the
+//      verdict to buckets is ENC-1933.
 //      In a shared replay the read-on reaches the LAST tree's hand-on, so a
 //      pending end read there is retried alone (the batch stays byte-
 //      identical to each tree alone).

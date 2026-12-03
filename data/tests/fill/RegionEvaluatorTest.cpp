@@ -582,6 +582,28 @@ TEST_F(RegionEvaluatorTest, TheEndReadIsTheOneCaseWhereNoDataDependsOnWidth) {
   EXPECT_EQ(wide->notIngested[0], (EventTimeRange{at(20), at(25) - 1}));
 }
 
+TEST_F(RegionEvaluatorTest, TheEndReadMakesNoDataDependOnWidthAtTheLowerEdgeToo) {
+  // The same exception, at the lower edge: a split's child is built on the
+  // first value, after a lower-edge read at the run's start. Starting at
+  // 25m, the region widens to 20m and the child is built before its edge;
+  // starting at 20m, there is nothing to widen to (ENC-1933).
+  const char* tree =
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}}]})";
+  store({{20, 30}});
+  auto narrow = eval(tree, {time(at(25), at(26) - 1)});
+  ASSERT_TRUE(narrow.ok()) << narrow.status().ToString();
+  EXPECT_EQ(minutes(*narrow), (std::set<std::int64_t>{25}));
+  EXPECT_EQ(narrow->stats.widenings, 1u);
+  EXPECT_TRUE(narrow->notIngested.empty());
+
+  store({{20, 30}});
+  auto wide = eval(tree, {time(at(20), at(26) - 1)});
+  ASSERT_TRUE(wide.ok()) << wide.status().ToString();
+  EXPECT_TRUE(wide->records.empty());
+  ASSERT_EQ(wide->notIngested.size(), 1u);
+  EXPECT_EQ(wide->notIngested[0], (EventTimeRange{at(20), at(26) - 1}));
+}
+
 TEST_F(RegionEvaluatorTest, AFilterSilenceMarkedOnALaterPassNeedsNoEndRead) {
   // Control: the same cold band, but the Filter passes the values above 1230
   // instead, the cold ones (1241..1249) among them. A cold value it passes is
