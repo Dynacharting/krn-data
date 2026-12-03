@@ -498,6 +498,87 @@ TEST_F(RegionEvaluatorTest, ColdBucketsBetweenWarmOnesAreCutOutOfTheComputedSpan
   EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(5), at(7) - 1}));
 }
 
+// ---------------------------------------------------------------------------
+// The second ledger read, after the replay's last record (ENC-1914, krn
+// ENC-1902 option A)
+// ---------------------------------------------------------------------------
+//
+// coldFirst(50, 40) under a Filter `value < cut`: the node's outputs 41..49 of
+// the replay are cold, and the n-th second after kT0 trades at n + 1. Over the
+// region's one minute, the Filter passes the first 30 values (all warm) and
+// drops the rest, the cold ones among them, with nothing passed after: no
+// output carries the silence, every returned output is warm, and only the
+// ledger read after the last record shows it.
+std::string coldDroppedLast(std::int64_t minute) {
+  const std::int64_t cut = minute * 60 + 31;   // passes prices minute*60+1 .. +30
+  return R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":50,"coldFrom":40},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},)" +
+         std::to_string(cut) + "]}}]}";
+}
+
+TEST_F(RegionEvaluatorTest, AFilterSilenceSeenOnlyAfterTheLastRecordWidens) {
+  // Three windows; the region is minute 25. Replayed from 25m (no span), the
+  // lower-edge read is satisfied and the cold drops come after it: the end
+  // read is pending, so the start moves to 20m. There the cold outputs are
+  // minute 20's, passed (prices below the cut), and both reads are satisfied.
+  store({{0, 10}, {10, 20}, {20, 30}});
+  auto r = eval(coldDroppedLast(25), {time(at(25), at(26) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  ASSERT_FALSE(r->unfillable) << (r->refusals.empty() ? "" : r->refusals.front());
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{25}));
+  EXPECT_EQ(r->records.size(), 30u);
+  for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
+  EXPECT_EQ(r->stats.widenings, 1u) << "the end read, not the bit, widened it";
+  EXPECT_EQ(r->stats.engines, 2u);
+  EXPECT_TRUE(r->notIngested.empty());
+}
+
+TEST_F(RegionEvaluatorTest, AFilterSilenceStillPendingWhenTheDataRunsOutIsNotIngested) {
+  // The run starts at 20m, the region's own minute: nothing to widen to, and
+  // the end read is still pending. The region is no data (D-p, D-s (ii)),
+  // never the 30 warm-looking outputs the Filter passed before the silence.
+  store({{20, 30}});
+  auto r = eval(coldDroppedLast(20), {time(at(20), at(21) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  ASSERT_FALSE(r->unfillable) << (r->refusals.empty() ? "" : r->refusals.front());
+  EXPECT_TRUE(r->records.empty());
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(20), at(21) - 1}));
+  EXPECT_EQ(r->stats.widenings, 0u);
+}
+
+TEST_F(RegionEvaluatorTest, AFilterSilenceMarkedOnALaterPassNeedsNoEndRead) {
+  // Control: the same cold band, but the Filter passes the values above 1230
+  // instead, the cold ones (1241..1249) among them. A cold value it passes is
+  // carried by the bit (ENC-1901), not left as a silence for the end read.
+  store({{20, 30}});
+  auto r = eval(
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":50,"coldFrom":40},{"type":"Filter","when":{"op":"gt","args":[{"ref":"value"},1230]}}]})",
+      {time(at(20), at(21) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  ASSERT_FALSE(r->unfillable) << (r->refusals.empty() ? "" : r->refusals.front());
+  // Prices 1241..1249 are cold and passed: minute 20 is cold, and with no
+  // data before it, no data.
+  EXPECT_TRUE(r->records.empty());
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(20), at(21) - 1}));
+}
+
+TEST_F(RegionEvaluatorTest, AGroupSplitChildBuiltAfterTheLowerEdgeWidens) {
+  // No span: replayed from 25m, the split builds its child on minute 25's
+  // first value, after the lower-edge read answered satisfied. Only the end
+  // read sees it; widened to 20m the child is built before the edge.
+  store({{0, 10}, {10, 20}, {20, 30}});
+  auto r = eval(
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}}]})",
+      {time(at(25), at(26) - 1)});
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  ASSERT_FALSE(r->unfillable) << (r->refusals.empty() ? "" : r->refusals.front());
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{25}));
+  EXPECT_EQ(r->records.size(), 60u);
+  EXPECT_EQ(r->stats.widenings, 1u);
+  EXPECT_TRUE(r->notIngested.empty());
+}
+
 // The default 1-minute OHLC shape of the ENC-1792 demo (window, then Pack on
 // bucket close). With no record in the minute before the region, the window's
 // first bucket would be the region's first: the bit (that first bucket is
