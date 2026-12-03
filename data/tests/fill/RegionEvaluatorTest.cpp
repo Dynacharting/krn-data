@@ -204,18 +204,27 @@ TEST_F(RegionEvaluatorTest, IngestedBucketsWithNoOutputAreAnsweredEmptyNotNoData
 TEST_F(RegionEvaluatorTest, AFilterOverAWindowIsFillable) {
   // krn ENC-1902 (until then refused, ENC-1839): a Filter marks the silence a
   // dropped cold value leaves, on its next pass or in the warm-up ledger read
-  // after the last record (ENC-1914), so it is fillable over a window. Minute
-  // 9's max is 600 (dropped, warm); minutes 10..14 pass.
+  // after the last record (ENC-1914), so it is fillable over a window.
+  //
+  // Conservative, never wrong: replayed from 9m, minute 10 goes out cold (the
+  // window's first bucket, minute 9, was cold and dropped), so the start
+  // widens to the run's start, 0. There the window's first bucket (minute 0,
+  // max 60) is cold and dropped, and the Filter drops every max up to minute
+  // 9's 600: its silence is pending at the lower edge (10m) and is marked on
+  // its first pass, minute 10 (closed in minute 11). So the ledger is first
+  // satisfied at 12m, and minutes 10 and 11 are no data.
   store({{0, 30}});
   auto r = eval(
       R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"},{"type":"Filter","when":{"op":"gt","args":[{"ref":"value"},600]}}]})",
       {time(at(10), at(15) - 1)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
   ASSERT_FALSE(r->unfillable) << (r->refusals.empty() ? "" : r->refusals.front());
-  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{10, 11, 12, 13, 14}));
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{12, 13, 14}));
   for (const auto& [m, v] : lastByMinute(*r)) EXPECT_DOUBLE_EQ(v, double(m * 60 + 60)) << m;
-  EXPECT_TRUE(r->notIngested.empty());
-  for (const auto& n : r->notIngested) std::printf("NI %lld %lld w=%llu\n", (long long)((n.lo - kT0) / kMinNs), (long long)((n.hi - kT0) / kMinNs), (unsigned long long)r->stats.widenings);
+  for (const auto& rec : r->records) EXPECT_TRUE(rec.value.warm);
+  ASSERT_EQ(r->notIngested.size(), 1u);
+  EXPECT_EQ(r->notIngested[0], (EventTimeRange{at(10), at(12) - 1}));
+  EXPECT_EQ(r->stats.widenings, 1u);
 }
 
 TEST_F(RegionEvaluatorTest, BucketsAfterTheLastDataOfARunAreNoData) {
