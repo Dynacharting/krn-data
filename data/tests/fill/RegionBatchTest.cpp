@@ -253,6 +253,43 @@ TEST_F(RegionBatchTest, ColdBucketVerdictsStayByteIdentical) {
   expectBatchEqualsAlone(reqs);
 }
 
+TEST_F(RegionBatchTest, AnEndReadPastAPartnersStopStaysByteIdentical) {
+  // ENC-1914: the second ledger read, after the replay's last record. One run
+  // from 20m; the region is minute 20; no span. Prices are 1200 + n for the
+  // n-th second after 20m.
+  //   * early: FillTestColdFirst's outputs 161..169 cold (prices 1361..1369,
+  //     in minute 22) under a Filter passing prices below 1351: it hands on at
+  //     21m, and alone its replay ends at 22m (the tail), before the band.
+  //     Answered: minute 20.
+  //   * late: every output warm, under a Filter passing prices above 1440:
+  //     it hands on only at 24m, so the shared replay reads on to there.
+  // In the batch the early tree reads the band too, and its end read is
+  // pending; it must still answer as alone, not "no data" (the run's start).
+  auto filtered = [](std::uint64_t warm, std::uint64_t from, const char* op, int cut) {
+    return R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":)" +
+           std::to_string(warm) + R"(,"coldFrom":)" + std::to_string(from) +
+           R"(},{"type":"Filter","when":{"op":")" + op + R"(","args":[{"ref":"value"},)" +
+           std::to_string(cut) + "]}}]}";
+  };
+  store({{20, 30}});
+  const auto range = std::vector<RegionKeyRange>{timeRange(at(20), at(21) - 1)};
+  auto reqs = requests({
+      {filtered(170, 160, "lt", 1351), range},   // early
+      {filtered(0, 0, "gt", 1440), range},       // late
+  });
+  auto early = evaluateRegion(*l1_, reqs[0], opts);
+  ASSERT_TRUE(early.ok()) << early.status().ToString();
+  ASSERT_FALSE(early->unfillable);
+  EXPECT_EQ(early->records.size(), 60u) << "alone, the band is past its last record";
+  EXPECT_TRUE(early->notIngested.empty());
+  auto batch = evaluateRegions(*l1_, reqs, opts);
+  ASSERT_TRUE(batch.ok()) << batch.status().ToString();
+  ASSERT_TRUE((*batch)[1].ok());
+  EXPECT_TRUE((*batch)[1]->records.empty()) << "minute 20 is ingested and quiet";
+  EXPECT_TRUE((*batch)[1]->notIngested.empty());
+  expectBatchEqualsAlone(reqs);
+}
+
 TEST_F(RegionBatchTest, ARawFieldAndAComputedFieldShareAnEngineByteIdentically) {
   // lastPrice is delivered raw; macd_line is written by the market plugin's
   // tick computer, which needs 299 records: the second widens, the first
