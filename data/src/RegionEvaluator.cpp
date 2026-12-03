@@ -735,8 +735,9 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // a chain of windows. It is one read to the run's end that STOPS at the
     // first venue message after that output (ReplaySource::setStop), so it
     // costs the gap's empty range plus a few messages, never the next
-    // session. A bucket's answer then never depends on how far past it the
-    // request reaches, and the quiet buckets after it are settled (empty),
+    // session. A bucket's answer then does not depend on how far past it the
+    // request reaches (except the second ledger read's no data, below and
+    // RegionEvaluator.hpp 5b: ENC-1933), and the quiet buckets after it are settled (empty),
     // not no data. Event time only, from L1's own rows and coverage and the
     // tree's own outputs: no wall clock.
     std::vector<std::size_t> seen(grp.members.size(), 0);
@@ -760,10 +761,52 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // window earlier, as it would evaluated on its own; when the run's start
     // is reached its cold buckets are no data.
     const std::int64_t wider = widenOneWindow(start, run, t0.surviving);
-    std::vector<std::size_t> widen;
+    std::vector<std::size_t> widen, alone;
     for (std::size_t s : warm) {
       Tree& t = *grp.members[s];
+      // THE SECOND LEDGER READ (ENC-1914, krn ENC-1902 option A): after the
+      // replay's last record, the same slot's ledger is asked again. A cold
+      // value a Filter or Switch dropped with nothing passed after it, a
+      // GroupSplit child built after the lower edge, or an Aggregate whose
+      // barrier phase is unproven has no later output to carry its cold bit;
+      // only the ledger shows it. `pending` is a cold region, as a cold
+      // bucket is: widen by one whole ingested window and replay again (both
+      // reads are made again there). When the run's start is reached, this
+      // segment's region buckets are no data (D-p, D-s (ii)), never data: the
+      // ledger names no bucket, so none of them is shown to be live's.
+      // `unreported` stays unfillable.
+      //
+      // SHARED REPLAY: the read-on above stops when EVERY tree has handed on,
+      // so a tree here may have read past where it stops alone, and the end
+      // read sees those records too (a silence there is sticky once the
+      // lower edge read satisfied). So a pending end read in a group of more
+      // than one is not its own verdict: the tree starts again alone, from
+      // this start, as it would have been evaluated (the answer and the
+      // stats are its own). A satisfied read here is taken as its own: the
+      // nodes that carry a silence (krn ENC-1902: Filter, Switch, GroupSplit,
+      // Aggregate) stay pending for the rest of the replay once a satisfied
+      // read is followed by a silence, so extra records cannot turn their
+      // pending back to satisfied. A node type that could would need this
+      // retry for every verdict.
+      std::vector<std::string> unreported;
+      const auto endRead = eng->warmth(s, t.needCount, &unreported);
+      if (endRead == Engine::Warmth::Unreported) {
+        t.unfillable(unreported);
+        eng->drop(s);
+        continue;
+      }
+      if (endRead == Engine::Warmth::Cold && warm.size() > 1) {
+        alone.push_back(s);
+        continue;
+      }
       t.res.stats.rows += eng->rows();
+      if (endRead == Engine::Warmth::Cold) {
+        if (wider < start) {
+          ++t.res.stats.widenings;
+          widen.push_back(s);
+        }
+        continue;   // nothing collected, nothing computed: no data
+      }
       if (collect(t, eng->captured(s), warmFrom, bEnd, handedOn(s), wider < start) ==
           Collected::Widen) {
         ++t.res.stats.widenings;
@@ -771,6 +814,8 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       }
     }
     if (!widen.empty()) again(widen, wider);
+    // Each in a group of its own: alone, a tree is never in a group again.
+    for (std::size_t s : alone) again({s}, start);
     return arrow::Status::OK();
   }
   for (std::size_t s : warm) grp.members[s]->res.stats.rows += eng->rows();

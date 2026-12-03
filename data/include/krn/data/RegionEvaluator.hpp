@@ -36,7 +36,9 @@
 //      and the tree is still cold, the data has run out: the replay goes on a
 //      bucket at a time, and every bucket before the first boundary at which
 //      the tree is warm is NO DATA (not-ingested; D-p, Nick 18:59Z). Warm is
-//      monotone (Fillability.hpp), so nothing after that is judged again.
+//      monotone (Fillability.hpp) for every node but the ones that carry a
+//      silence (krn ENC-1902: Filter, Switch, GroupSplit, Aggregate), which 5b
+//      reads again.
 //   5. The rest of the segment is replayed. A window hands a bucket on only
 //      when a later value arrives, and a value may pass through every window
 //      of the tree, so the replay continues past the segment's last bucket
@@ -51,7 +53,11 @@
 //      not a row's time: a window stamps a closed bucket with its own last
 //      value's time, so after a gap one row does not carry a hand-on through
 //      a chain of windows. A bucket's answer, and whether it is no data,
-//      never depends on how wide the request is.
+//      does not depend on how wide the request is, with ONE exception (5b):
+//      the second ledger read pending with no earlier window left to widen
+//      to makes the whole segment no data, and a wider request (at either
+//      edge) can reach that verdict where a narrower one answers. Only
+//      toward no data, never a different value (ENC-1933).
 //   5a. WARM/COLD (ENC-1901, krn ENC-1839, M4). Every output carries
 //      `StreamValue::warm`. A region bucket (inside the region, at or after
 //      the ledger's warm boundary) that holds ANY cold output is COLD. While
@@ -61,6 +67,30 @@
 //      cold, which no output can mark). When the run's start is reached, the
 //      buckets still cold are NO DATA (not-ingested), never empty, and none of
 //      their outputs is returned, warm or cold.
+//   5b. THE SECOND LEDGER READ (ENC-1914, krn ENC-1902 option A). After the
+//      replay's last record (the tail of 5 included), the tree's ledger is
+//      asked again. A cold value a Filter or Switch dropped with nothing passed
+//      after it, a GroupSplit child built after the lower edge, or an
+//      Aggregate's unproven barrier phase has no later output to carry its
+//      cold bit; only the ledger shows it. A `pending` entry there is treated
+//      as a cold region bucket: the start moves back one whole ingested
+//      window and the segment is replayed from scratch, both reads made
+//      again. When the run's start is reached and it is still pending, the
+//      segment's region buckets are all NO DATA (not-ingested; D-p, D-s (ii)),
+//      since the ledger names no bucket. `unreported` is UNFILLABLE.
+//      WIDTH: this, and only this, can make no data depend on the request's
+//      width, at either edge. Upper: "the replay's last record" moves with
+//      the request's upper end (the tail and the read-on of 5), so a wider
+//      request can read a silence past a narrow one's last record. Lower: a
+//      region starting at the run's start has no window to widen to, so a
+//      silence after its lower edge (a GroupSplit child built after it, say)
+//      stays pending, where a narrower region starting later widens past it.
+//      Either way the wider request's whole segment is no data where the
+//      narrow one answers. It never changes a returned value. Pinning the
+//      verdict to buckets is ENC-1933.
+//      In a shared replay the read-on reaches the LAST tree's hand-on, so a
+//      pending end read there is retried alone (the batch stays byte-
+//      identical to each tree alone).
 //   6. The FILTER (D-l, at the end): an output is returned iff it is warm, its
 //      bucket's span overlaps [lo, hi] and the bucket was computed warm inside
 //      one segment. Every emission of such a bucket is returned, in order, with
