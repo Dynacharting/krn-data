@@ -36,7 +36,9 @@
 //      and the tree is still cold, the data has run out: the replay goes on a
 //      bucket at a time, and every bucket before the first boundary at which
 //      the tree is warm is NO DATA (not-ingested; D-p, Nick 18:59Z). Warm is
-//      monotone (Fillability.hpp), so nothing after that is judged again.
+//      monotone (Fillability.hpp) for every node but the ones that carry a
+//      silence (krn ENC-1902: Filter, Switch, GroupSplit, Aggregate), which 5b
+//      reads again.
 //   5. The rest of the segment is replayed. A window hands a bucket on only
 //      when a later value arrives, and a value may pass through every window
 //      of the tree, so the replay continues past the segment's last bucket
@@ -61,6 +63,17 @@
 //      cold, which no output can mark). When the run's start is reached, the
 //      buckets still cold are NO DATA (not-ingested), never empty, and none of
 //      their outputs is returned, warm or cold.
+//   5b. THE SECOND LEDGER READ (ENC-1914, krn ENC-1902 option A). After the
+//      replay's last record (the tail of 5 included), the tree's ledger is
+//      asked again. A cold value a Filter or Switch dropped with nothing passed
+//      after it, a GroupSplit child built after the lower edge, or an
+//      Aggregate's unproven barrier phase has no later output to carry its
+//      cold bit; only the ledger shows it. A `pending` entry there is treated
+//      as a cold region bucket: the start moves back one whole ingested
+//      window and the segment is replayed from scratch, both reads made
+//      again. When the run's start is reached and it is still pending, the
+//      segment's region buckets are all NO DATA (not-ingested; D-p, D-s (ii)),
+//      since the ledger names no bucket. `unreported` is UNFILLABLE.
 //   6. The FILTER (D-l, at the end): an output is returned iff it is warm, its
 //      bucket's span overlaps [lo, hi] and the bucket was computed warm inside
 //      one segment. Every emission of such a bucket is returned, in order, with
