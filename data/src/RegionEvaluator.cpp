@@ -764,31 +764,6 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     for (std::size_t s : warm) {
       Tree& t = *grp.members[s];
       t.res.stats.rows += eng->rows();
-      // THE SECOND LEDGER READ (ENC-1914, krn ENC-1902 option A): after the
-      // replay's last record, the same slot's ledger is asked again. A cold
-      // value a Filter or Switch dropped with nothing passed after it, a
-      // GroupSplit child built after the lower edge, or an Aggregate whose
-      // barrier phase is unproven has no later output to carry its cold bit;
-      // only the ledger shows it. `pending` is a cold region, as a cold
-      // bucket is: widen by one whole ingested window and replay again (both
-      // reads are made again there). When the run's start is reached, this
-      // segment's region buckets are no data (D-p, D-s (ii)), never data: the
-      // ledger names no bucket, so none of them is shown to be live's.
-      // `unreported` stays unfillable.
-      std::vector<std::string> unreported;
-      const auto endRead = eng->warmth(s, t.needCount, &unreported);
-      if (endRead == Engine::Warmth::Unreported) {
-        t.unfillable(unreported);
-        eng->drop(s);
-        continue;
-      }
-      if (endRead == Engine::Warmth::Cold) {
-        if (wider < start) {
-          ++t.res.stats.widenings;
-          widen.push_back(s);
-        }
-        continue;   // nothing collected, nothing computed: no data
-      }
       if (collect(t, eng->captured(s), warmFrom, bEnd, handedOn(s), wider < start) ==
           Collected::Widen) {
         ++t.res.stats.widenings;
