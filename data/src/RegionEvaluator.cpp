@@ -735,8 +735,9 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // a chain of windows. It is one read to the run's end that STOPS at the
     // first venue message after that output (ReplaySource::setStop), so it
     // costs the gap's empty range plus a few messages, never the next
-    // session. A bucket's answer then never depends on how far past it the
-    // request reaches, and the quiet buckets after it are settled (empty),
+    // session. A bucket's answer then does not depend on how far past it the
+    // request reaches (except the second ledger read's no data, below and
+    // RegionEvaluator.hpp 5b: ENC-1933), and the quiet buckets after it are settled (empty),
     // not no data. Event time only, from L1's own rows and coverage and the
     // tree's own outputs: no wall clock.
     std::vector<std::size_t> seen(grp.members.size(), 0);
