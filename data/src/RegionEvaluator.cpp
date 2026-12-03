@@ -790,7 +790,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
         eng->drop(s);
         continue;
       }
-      if (endRead == Engine::Warmth::Cold && false) {
+      if (endRead == Engine::Warmth::Cold && warm.size() > 1) {
         alone.push_back(s);
         continue;
       }
