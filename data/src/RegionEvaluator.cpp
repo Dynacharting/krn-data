@@ -760,10 +760,9 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // window earlier, as it would evaluated on its own; when the run's start
     // is reached its cold buckets are no data.
     const std::int64_t wider = widenOneWindow(start, run, t0.surviving);
-    std::vector<std::size_t> widen;
+    std::vector<std::size_t> widen, alone;
     for (std::size_t s : warm) {
       Tree& t = *grp.members[s];
-      t.res.stats.rows += eng->rows();
       // THE SECOND LEDGER READ (ENC-1914, krn ENC-1902 option A): after the
       // replay's last record, the same slot's ledger is asked again. A cold
       // value a Filter or Switch dropped with nothing passed after it, a
@@ -775,6 +774,15 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       // segment's region buckets are no data (D-p, D-s (ii)), never data: the
       // ledger names no bucket, so none of them is shown to be live's.
       // `unreported` stays unfillable.
+      //
+      // SHARED REPLAY: the read-on above stops when EVERY tree has handed on,
+      // so a tree here may have read past where it stops alone, and the end
+      // read sees those records too (a silence there is sticky once the
+      // lower edge read satisfied). So a pending end read in a group of more
+      // than one is not its own verdict: the tree starts again alone, from
+      // this start, as it would have been evaluated (the answer and the
+      // stats are its own). The extra records can only turn the read
+      // pending, never satisfied, so a satisfied one here is its own.
       std::vector<std::string> unreported;
       const auto endRead = eng->warmth(s, t.needCount, &unreported);
       if (endRead == Engine::Warmth::Unreported) {
@@ -782,6 +790,11 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
         eng->drop(s);
         continue;
       }
+      if (endRead == Engine::Warmth::Cold && warm.size() > 1) {
+        alone.push_back(s);
+        continue;
+      }
+      t.res.stats.rows += eng->rows();
       if (endRead == Engine::Warmth::Cold) {
         if (wider < start) {
           ++t.res.stats.widenings;
@@ -796,6 +809,8 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       }
     }
     if (!widen.empty()) again(widen, wider);
+    // Each in a group of its own: alone, a tree is never in a group again.
+    for (std::size_t s : alone) again({s}, start);
     return arrow::Status::OK();
   }
   for (std::size_t s : warm) grp.members[s]->res.stats.rows += eng->rows();
