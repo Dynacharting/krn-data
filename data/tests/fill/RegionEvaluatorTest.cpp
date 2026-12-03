@@ -560,6 +560,28 @@ TEST_F(RegionEvaluatorTest, AFilterSilenceStillPendingWhenTheDataRunsOutIsNotIng
   EXPECT_EQ(r->stats.widenings, 0u);
 }
 
+TEST_F(RegionEvaluatorTest, TheEndReadIsTheOneCaseWhereNoDataDependsOnWidth) {
+  // The documented exception to ENC-1906 (RegionEvaluator.hpp 5b; pinning the
+  // verdict to buckets is ENC-1933, which turns the wide answer's minutes
+  // 20..22 into data). One run from 20m; the node's outputs 181..189 are cold
+  // (prices 1381..1389, minute 23), and the Filter passes prices below 1381
+  // only, so the silence is never marked on a pass.
+  const char* tree =
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":190,"coldFrom":180},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},1381]}}]})";
+  store({{20, 30}});
+  auto narrow = eval(tree, {time(at(20), at(21) - 1)});
+  ASSERT_TRUE(narrow.ok()) << narrow.status().ToString();
+  EXPECT_EQ(minutes(*narrow), (std::set<std::int64_t>{20})) << "replayed to 22m: no silence";
+  EXPECT_TRUE(narrow->notIngested.empty());
+
+  store({{20, 30}});
+  auto wide = eval(tree, {time(at(20), at(25) - 1)});
+  ASSERT_TRUE(wide.ok()) << wide.status().ToString();
+  EXPECT_TRUE(wide->records.empty()) << "the end read is pending at the run's start";
+  ASSERT_EQ(wide->notIngested.size(), 1u);
+  EXPECT_EQ(wide->notIngested[0], (EventTimeRange{at(20), at(25) - 1}));
+}
+
 TEST_F(RegionEvaluatorTest, AFilterSilenceMarkedOnALaterPassNeedsNoEndRead) {
   // Control: the same cold band, but the Filter passes the values above 1230
   // instead, the cold ones (1241..1249) among them. A cold value it passes is
