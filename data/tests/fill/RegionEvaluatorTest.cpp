@@ -215,6 +215,7 @@ TEST_F(RegionEvaluatorTest, AFilterOverAWindowIsFillable) {
   EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{10, 11, 12, 13, 14}));
   for (const auto& [m, v] : lastByMinute(*r)) EXPECT_DOUBLE_EQ(v, double(m * 60 + 60)) << m;
   EXPECT_TRUE(r->notIngested.empty());
+  for (const auto& n : r->notIngested) std::printf("NI %lld %lld w=%llu\n", (long long)((n.lo - kT0) / kMinNs), (long long)((n.hi - kT0) / kMinNs), (unsigned long long)r->stats.widenings);
 }
 
 TEST_F(RegionEvaluatorTest, BucketsAfterTheLastDataOfARunAreNoData) {
