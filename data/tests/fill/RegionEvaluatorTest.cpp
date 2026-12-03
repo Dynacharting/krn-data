@@ -189,7 +189,7 @@ TEST_F(RegionEvaluatorTest, AHoleInCoverageIsNotIngestedAndTheRestIsAnswered) {
 TEST_F(RegionEvaluatorTest, IngestedBucketsWithNoOutputAreAnsweredEmptyNotNoData) {
   // Recorded [0, 30m), with no trade in minutes 12..13: they are ingested and
   // computed, and emit nothing. (Until ENC-1839 this was a Filter dropping
-  // them; a value-dropping node over a window is now refused, below.)
+  // them; ENC-1839 refused it, and krn ENC-1902 allows it again, below.)
   WindowedL1Store& s = store({});
   s.windows = {Interval{at(0), at(30)}};
   s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(0), at(12)));
@@ -201,16 +201,20 @@ TEST_F(RegionEvaluatorTest, IngestedBucketsWithNoOutputAreAnsweredEmptyNotNoData
   EXPECT_LT(l1().selects, 10u) << "the tail is one bounded read, not a bucket at a time";
 }
 
-TEST_F(RegionEvaluatorTest, AFilterOverAWindowIsUnfillable) {
-  // krn ENC-1839: a cold value a Filter drops leaves no cold mark, so a
-  // value-dropping node in a tree that holds history is refused by the walk.
+TEST_F(RegionEvaluatorTest, AFilterOverAWindowIsFillable) {
+  // krn ENC-1902 (until then refused, ENC-1839): a Filter marks the silence a
+  // dropped cold value leaves, on its next pass or in the warm-up ledger read
+  // after the last record (ENC-1914), so it is fillable over a window. Minute
+  // 9's max is 600 (dropped, warm); minutes 10..14 pass.
   store({{0, 30}});
   auto r = eval(
       R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"},{"type":"Filter","when":{"op":"gt","args":[{"ref":"value"},600]}}]})",
       {time(at(10), at(15) - 1)});
   ASSERT_TRUE(r.ok()) << r.status().ToString();
-  EXPECT_TRUE(r->unfillable);
-  EXPECT_TRUE(r->records.empty());
+  ASSERT_FALSE(r->unfillable) << (r->refusals.empty() ? "" : r->refusals.front());
+  EXPECT_EQ(minutes(*r), (std::set<std::int64_t>{10, 11, 12, 13, 14}));
+  for (const auto& [m, v] : lastByMinute(*r)) EXPECT_DOUBLE_EQ(v, double(m * 60 + 60)) << m;
+  EXPECT_TRUE(r->notIngested.empty());
 }
 
 TEST_F(RegionEvaluatorTest, BucketsAfterTheLastDataOfARunAreNoData) {
