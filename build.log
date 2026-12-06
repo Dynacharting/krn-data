@@ -565,3 +565,5 @@ In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-histo
 [100%] Built target krn_region
 [100%] Linking CXX executable krn_fill_tests
 [100%] Built target krn_data_replay_tests
+[100%] Built target krn_fill_tests
+EXIT 0
