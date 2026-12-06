@@ -595,9 +595,10 @@ const char* kSilenceAtMinute23 =
 TEST_F(RegionEvaluatorTest, AnEndSilenceIsPinnedToItsBucketWhateverTheRequestWidth) {
   // Before ENC-1933 the wide request read the silence and answered its whole
   // segment no data, while the narrow one answered minute 20. Now the ledger
-  // is read at every bucket boundary: the check at 24m fails, so the silence
-  // is in minute 23, and a value dropped there may belong to minute 22 (the
-  // last key emitted before it). Minutes 20 and 21 keep their answers.
+  // is read before every message: the first cold drop (23:00) fails the next
+  // check, so the silence is in minute 23, and a value dropped there may
+  // belong to minute 22 (the last key emitted before it). Minutes 20 and 21
+  // keep their answers.
   store({{20, 30}});
   auto narrow = eval(kSilenceAtMinute23, {time(at(20), at(21) - 1)});
   ASSERT_TRUE(narrow.ok()) << narrow.status().ToString();

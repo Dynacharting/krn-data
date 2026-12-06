@@ -89,7 +89,7 @@ at or after the region's last bucket end (live's hand-on, ENC-1906: Friday's las
 Monday's first trade), in one read to the run's end that `ReplaySource::setStop` ends there; a
 bucket after the last emission of a run is not ingested. After the last record the ledger is read
 again (ENC-1914, krn ENC-1902 option A): `pending` widens like a cold bucket. Between the two
-reads the ledger is also read at every bucket boundary (ENC-1933, `ReplaySource::setBeforeMessage`,
+reads the ledger is also read before every venue message (ENC-1933, `ReplaySource::setBeforeMessage`,
 no extra L1 read), so at the run's start a pending verdict is pinned to its bucket: earlier
 buckets keep their answers, the buckets it can concern are not ingested, and the rest is
 evaluated again as its own region. No data then does not depend on the request's width

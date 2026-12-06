@@ -617,16 +617,18 @@ struct Watch {
 // when the run's start is reached and a ledger check after the lower edge
 // failed (a boundary check, or the end read). Every check before it passed,
 // so the messages that raised it are those since the last one that passed:
-// all of them in ONE bucket, F (the bucket of the last message applied).
+// ONE venue message (checks run before every message), in bucket F.
 //
 //   * A value dropped there may belong to an earlier bucket: a window hands a
 //     bucket on with a later value. The lowest bucket it can concern is L, the
 //     least of: F less the tree's summed warm-up span (D-p's own depth); the
-//     bucket of the last key emitted while every check passed (an output's
-//     keys rise in replay order, so this bound also holds across a data gap,
-//     where F - span would not); and the bucket of every key emitted since
-//     that check (each may sit beside the silence). With no key emitted
-//     before, L is the region's first warm bucket.
+//     bucket of the last key emitted before that message (an output's keys
+//     rise in replay order, so this bound also holds across a data gap, where
+//     F - span would not; checking before EVERY message, not only at bucket
+//     boundaries, keeps it from falling back to a key before the gap: review
+//     of ENC-1933); and the bucket of every key that message emitted (each
+//     may sit beside the silence). With no key emitted before, L is the
+//     region's first warm bucket.
 //   * [warmFrom, L) is collected as an unaffected run would be (no widening
 //     is left), computed warm before any failed check.
 //   * [L, F + g) is no data.
@@ -811,12 +813,12 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // more, inside the run, in one read.
     const std::int64_t tailEnd = std::min(run.toNs, satAdd(satAdd(bEnd, span), g));
     std::int64_t readTo = std::max(bEnd, tailEnd);
-    // THE LEDGER AT EVERY BUCKET BOUNDARY (ENC-1933): from here to the
-    // replay's last record, each warm tree's ledger is read whenever a venue
-    // message starts a later bucket than the one before it (every earlier
-    // message applied: ReplaySource::setBeforeMessage), so a `pending` that
-    // the end read alone would see for the whole segment is pinned to the
-    // bucket whose messages raised it. No extra L1 read. A read can only
+    // THE LEDGER BEFORE EVERY MESSAGE (ENC-1933): from here to the replay's
+    // last record, each warm tree's ledger is read before every venue
+    // message (every earlier message applied: ReplaySource::setBeforeMessage),
+    // so a `pending` that the end read alone would see for the whole segment
+    // is pinned to the message, and so the bucket, that raised it. No extra
+    // L1 read. A read can only
     // make the nodes that carry a silence stricter (they hold `pending` once
     // a satisfied read is followed by a silence), and the lower-edge read
     // has already been made, so the end read's verdict is unchanged by it.
