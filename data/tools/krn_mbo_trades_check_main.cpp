@@ -185,7 +185,8 @@ int main(int argc, char** argv) {
                                 [&](const BookRecord& r) {
                                   ++bookRows;
                                   auto m = toMboRecord(r);
-                                  if (!msg.empty()) {   // MUTATION: one row per message
+                                  if (!msg.empty() && (msg.front().tsEventNs != m.tsEventNs ||
+                                                       msg.front().providerSeq != m.providerSeq)) {
                                     flush();
                                   }
                                   msg.push_back(m);
