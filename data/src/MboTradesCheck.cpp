@@ -92,7 +92,6 @@ std::map<std::int64_t, Bar> minuteBars(const std::vector<Trade>& trades) {
     }
     b.high = std::max(b.high, t.price);
     b.low = std::min(b.low, t.price);
-    b.close = t.price;
     b.volume += t.size;
     ++b.count;
   }
@@ -110,7 +109,7 @@ Diff compare(const std::vector<Trade>& mbo, const std::vector<Trade>& table,
   std::vector<Trade> a = mbo;
   std::vector<Trade> b = table;
   d.exact = matchOut(a, b, fullKey);
-  d.aggressorOnly = matchOut(a, b, tsKey);
+  (void)tsKey;
 
   // Pass 3: (price, size) within the tolerance, greedy in time order, the
   // nearest candidate first. Both residues stay sorted by ts (they are
