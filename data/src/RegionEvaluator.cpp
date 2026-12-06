@@ -598,10 +598,13 @@ Collected collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_
   return Collected::Done;
 }
 
-// Trees that replay one segment together from one start.
+// Trees that replay one segment together from one start. `regionFrom` moves
+// the segment's first region bucket later: the REST of a segment after a
+// failed ledger check, evaluated as a region of its own (ENC-1933).
 struct Group {
   std::vector<Tree*> members;
   std::int64_t       start = 0;
+  std::int64_t       regionFrom = kMin;
 };
 
 // Steps 4-6 for one segment of a group, in ONE engine. Each tree makes
@@ -617,7 +620,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
   const ReplaySegment& seg = t0.segments[segIdx];
   const std::int64_t g    = t0.g;
   const std::int64_t span = t0.span;
-  const std::int64_t b0   = ceilTo(seg.answers.fromNs, g);
+  const std::int64_t b0   = std::max(ceilTo(seg.answers.fromNs, g), grp.regionFrom);
   const std::int64_t bEnd = floorTo(seg.answers.toNs, g);
   const std::int64_t start = grp.start;
   auto failAll = [&](const std::vector<Tree*>& ts, const arrow::Status& st) {
@@ -642,7 +645,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       // That tree alone fails; the rest start again without it.
       grp.members[i]->fail(st);
       eng.reset();
-      Group rest{{}, start};
+      Group rest{{}, start, grp.regionFrom};
       for (std::size_t j = 0; j < grp.members.size(); ++j) {
         if (j != i) rest.members.push_back(grp.members[j]);
       }
@@ -683,7 +686,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       // this one is not its attempt (stats only, never on the wire).
       if (from == start) --grp.members[s]->res.stats.engines;
     }
-    work.push_back(Group{members(slots), from});
+    work.push_back(Group{members(slots), from, grp.regionFrom});
   };
 
   arrow::Status st = eng->replay(l1, t0.symbol, t0.kind, start, b0);
@@ -743,6 +746,43 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // more, inside the run, in one read.
     const std::int64_t tailEnd = std::min(run.toNs, satAdd(satAdd(bEnd, span), g));
     std::int64_t readTo = std::max(bEnd, tailEnd);
+    // THE LEDGER AT EVERY BUCKET BOUNDARY (ENC-1933): from here to the
+    // replay's last record, each warm tree's ledger is read whenever a venue
+    // message starts a later bucket than the one before it (every earlier
+    // message applied: ReplaySource::setBeforeMessage), so a `pending` that
+    // the end read alone would see for the whole segment is pinned to the
+    // bucket whose messages raised it. No extra L1 read. A read can only
+    // make the nodes that carry a silence stricter (they hold `pending` once
+    // a satisfied read is followed by a silence), and the lower-edge read
+    // has already been made, so the end read's verdict is unchanged by it.
+    // When every watched tree has failed a check, the replay ends there.
+    std::vector<Watch> watch(grp.members.size());
+    for (std::size_t s : warm) watch[s].capAtPass = eng->captured(s).size();
+    eng->watchMessages([&](std::int64_t ts) {
+      bool allFailed = true;
+      for (std::size_t s : warm) {
+        Watch& w = watch[s];
+        if (w.failed) continue;
+        if (w.seen && floorTo(ts, g) > floorTo(w.lastTs, g)) {
+          if (eng->ledgerPending(s)) {
+            w.failed = true;
+            continue;
+          }
+          w.capAtPass = eng->captured(s).size();
+        }
+        w.seen   = true;
+        w.lastTs = ts;
+        allFailed = false;
+      }
+      return allFailed;
+    });
+    struct Unwatch {
+      Engine* e;
+      ~Unwatch() { e->watchMessages(nullptr); }
+    } unwatch{eng.get()};
+    auto everyWatchFailed = [&]() {
+      return std::all_of(warm.begin(), warm.end(), [&](std::size_t s) { return watch[s].failed; });
+    };
     st = eng->replay(l1, t0.symbol, t0.kind, at, readTo);
     if (st.IsCancelled() && cancelled(cancel)) return st;
     if (!st.ok()) return failAll(members(warm), st);
@@ -773,8 +813,12 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       }
       return false;
     };
-    auto allHandedOn = [&]() { return std::all_of(warm.begin(), warm.end(), handedOn); };
-    if (readTo < run.toNs && !allHandedOn()) {
+    // A tree whose ledger check failed is answered without its hand-on.
+    auto allHandedOn = [&]() {
+      return std::all_of(warm.begin(), warm.end(),
+                         [&](std::size_t s) { return watch[s].failed || handedOn(s); });
+    };
+    if (readTo < run.toNs && !everyWatchFailed() && !allHandedOn()) {
       st = eng->replayUntil(l1, t0.symbol, t0.kind, readTo, run.toNs, allHandedOn);
       if (st.IsCancelled() && cancelled(cancel)) return st;
       if (!st.ok()) return failAll(members(warm), st);
