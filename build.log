@@ -354,3 +354,56 @@ In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-histo
 [ 71%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/book/OrderBookManager.cpp.o
 [ 71%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/feed/IngressApplier.cpp.o
 [ 72%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/feed/ItchAdapter.cpp.o
+[ 72%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/feed/ObJsonTranslator.cpp.o
+[ 72%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/feed/RecordAdapter.cpp.o
+[ 72%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/flow/FleetingOperator.cpp.o
+[ 73%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/flow/FlowComponent.cpp.o
+[ 73%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/flow/FlowConfig.cpp.o
+[ 73%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/flow/FlowOperators.cpp.o
+[ 73%] Built target arrow_util
+[ 73%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/flow/FlowPublisher.cpp.o
+[ 73%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/flow/LargeOrderOperator.cpp.o
+[ 74%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/flow/OfiOperator.cpp.o
+[ 74%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/flow/SweepOperator.cpp.o
+[ 74%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/flow/TouchDepletionOperator.cpp.o
+[ 74%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/flow/AbsorptionOperator.cpp.o
+[ 75%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/ob/ObKey.cpp.o
+[ 75%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/ob/ObMaterializer.cpp.o
+[ 75%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/ob/ObProvider.cpp.o
+[ 75%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/server/FeedServer.cpp.o
+[ 76%] Building CXX object _deps/krn_common-build/CMakeFiles/krn_connector_market.dir/connectors/market/src/ws/WsFeedClient.cpp.o
+[ 77%] Linking CXX static library libkrn_host.a
+[ 77%] Built target krn_host
+[ 78%] Linking CXX static library libkrn_plugin_reference.a
+[ 78%] Built target krn_plugin_reference
+[ 78%] Built target arrow_compute_core
+[ 79%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/builder.cc.o
+[ 79%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/buffer.cc.o
+[ 79%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/chunk_resolver.cc.o
+[ 80%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/compare.cc.o
+[ 80%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/extension/json.cc.o
+[ 80%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/chunked_array.cc.o
+[ 80%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/config.cc.o
+[ 80%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/device.cc.o
+[ 80%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/device_allocation_type_set.cc.o
+[ 81%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/pretty_print.cc.o
+[ 81%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/extension/bool8.cc.o
+[ 82%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/extension_type.cc.o
+[ 82%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/datum.cc.o
+[ 82%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/extension/uuid.cc.o
+[ 82%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/record_batch.cc.o
+[ 82%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/result.cc.o
+[ 82%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/scalar.cc.o
+[ 83%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/sparse_tensor.cc.o
+[ 83%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/status.cc.o
+[ 83%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/table.cc.o
+[ 83%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/table_builder.cc.o
+[ 84%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/tensor.cc.o
+[ 84%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/tensor/coo_converter.cc.o
+[ 84%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/tensor/csf_converter.cc.o
+[ 84%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/tensor/csx_converter.cc.o
+[ 84%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/type.cc.o
+[ 85%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/type_traits.cc.o
+[ 85%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/visitor.cc.o
+[ 85%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/c/bridge.cc.o
+[ 85%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/c/dlpack.cc.o
