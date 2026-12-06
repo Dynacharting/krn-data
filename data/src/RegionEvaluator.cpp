@@ -667,7 +667,7 @@ void pin(Tree& t, const std::vector<StreamValue>& captured, const Watch& w,
     if (t.done) return;
   }
   const std::int64_t rest = f + g;
-  if (rest < bEnd) {
+  if (false && rest < bEnd) {
     work.push_back(Group{{&t}, std::max(run.fromNs, satSub(rest, t.span)), rest});
   }
 }
