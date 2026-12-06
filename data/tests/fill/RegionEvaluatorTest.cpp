@@ -15,6 +15,8 @@
 #include <rapidjson/document.h>
 
 #include <algorithm>
+#include <functional>
+#include <iostream>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -1039,4 +1041,103 @@ TEST(RegionEvaluatorKeys, TheFilterForAnyOrderedKeyIsInItsOwnDtype) {
   i.grid = I(5);
   EXPECT_TRUE(regionKeepsKey(i, I(6), I(10), I(20))) << "[6, 11) straddles lo";
   EXPECT_FALSE(regionKeepsKey(i, I(5), I(10), I(20))) << "[5, 10) ends at lo";
+}
+
+// ===== REVIEW (temporary) =====
+namespace {
+std::map<std::int64_t, std::string> valByMinute(const RegionResult& r, std::int64_t lo, std::int64_t hi) {
+  std::map<std::int64_t, std::string> out;
+  for (std::int64_t m = lo; m <= hi; ++m) {
+    const std::int64_t b = at(m);
+    const bool none = std::any_of(r.notIngested.begin(), r.notIngested.end(),
+                                  [&](const EventTimeRange& n) { return n.lo <= b && b <= n.hi; });
+    out[m] = none ? "ND" : "";
+  }
+  for (const auto& rec : r.records) {
+    const std::int64_t m = (rec.key.at(0).i64 - kT0) / kMinNs;
+    if (m < lo || m > hi) continue;
+    const double* v = std::get_if<double>(&rec.value.value);
+    out[m] += std::to_string(v ? *v : -1.0) + (rec.value.warm ? "w" : "c") + ";";
+  }
+  return out;
+}
+}  // namespace
+
+class ReviewSweep : public RegionEvaluatorTest {
+protected:
+  using Loader = std::function<void()>;
+  void sweep(const std::string& tree, const std::string& truthTree, Loader load, std::int64_t lo,
+             std::int64_t hi) {
+    load();
+    auto truth = eval(truthTree, {time(at(lo), at(hi + 1) - 1)});
+    ASSERT_TRUE(truth.ok());
+    auto tv = valByMinute(*truth, lo, hi);
+    std::map<std::pair<std::int64_t, std::int64_t>, std::map<std::int64_t, std::string>> answers;
+    for (std::int64_t l = lo; l <= hi; ++l) {
+      for (std::int64_t h = l; h <= hi; ++h) {
+        load();
+        auto r = eval(tree, {time(at(l), at(h + 1) - 1)});
+        ASSERT_TRUE(r.ok()) << r.status().ToString();
+        ASSERT_FALSE(r->unfillable);
+        answers[{l, h}] = valByMinute(*r, l, h);
+      }
+    }
+    int wrong = 0, width = 0;
+    for (const auto& [range, ans] : answers) {
+      for (const auto& [m, a] : ans) {
+        if (a != "ND" && a != tv.at(m)) {
+          if (wrong++ < 10)
+            ADD_FAILURE() << "WRONG DATA minute " << m << " of [" << range.first << "," << range.second
+                          << "]: got '" << a << "' truth '" << tv.at(m) << "'";
+        }
+        if (a != answers.at({m, m}).at(m)) {
+          if (width++ < 10)
+            ADD_FAILURE() << "WIDTH minute " << m << " of [" << range.first << "," << range.second
+                          << "]: '" << a << "' vs single '" << answers.at({m, m}).at(m) << "'";
+        }
+      }
+    }
+    std::string summary;
+    for (std::int64_t m = lo; m <= hi; ++m) summary += std::to_string(m) + ":" + (answers.at({m,m}).at(m)=="ND"?"ND":answers.at({m,m}).at(m).empty()?"empty":"data") + " ";
+    std::cout << "single-minute answers: " << summary << "\nwrong=" << wrong << " width=" << width << "\n";
+  }
+};
+
+const char* kSplitWindow =
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}},{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})";
+const char* kWindowOnly =
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})";
+const char* kSplitRaw =
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}}]})";
+const char* kRaw =
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}]})";
+
+TEST_F(ReviewSweep, SplitRawWholeRun) {
+  sweep(kSplitRaw, kRaw, [&] { store({{20, 30}}); }, 20, 29);
+}
+TEST_F(ReviewSweep, SplitWindowWholeRun) {
+  sweep(kSplitWindow, kWindowOnly, [&] { store({{20, 30}}); }, 20, 29);
+}
+TEST_F(ReviewSweep, SplitWindowGapAtRunStart) {
+  sweep(kSplitWindow, kWindowOnly, [&] {
+    WindowedL1Store& s = store({});
+    s.windows = {Interval{at(20), at(32)}};
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(24), at(32)));
+  }, 21, 31);
+}
+TEST_F(ReviewSweep, SplitWindowGapInside) {
+  sweep(kSplitWindow, kWindowOnly, [&] {
+    WindowedL1Store& s = store({});
+    s.windows = {Interval{at(20), at(32)}};
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(23), at(25)));
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(28), at(32)));
+  }, 21, 31);
+}
+TEST_F(ReviewSweep, SplitRawGapInside) {
+  sweep(kSplitRaw, kRaw, [&] {
+    WindowedL1Store& s = store({});
+    s.windows = {Interval{at(20), at(32)}};
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(23), at(25)));
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(28), at(32)));
+  }, 20, 31);
 }
