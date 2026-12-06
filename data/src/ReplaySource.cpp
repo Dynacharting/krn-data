@@ -166,11 +166,11 @@ auto contentKey(const BookRecord& r) {
 // (ts_event, provider_seq) in content order (above). A message's rows are
 // taken from their cursor together, across batch boundaries, so they reach
 // the adapter adjacent.
-template <typename Rec, typename Emit>
+template <typename Rec, typename Emit, typename Before>
 arrow::Status mergeRows(std::vector<Cursor<Rec>>& cursors, RecordKind kind,
                         SymbolTable& symbols, SymbolTable& venues, ReplayStats& st,
                         const std::atomic<bool>* cancel, const std::atomic<bool>* stop,
-                        Emit&& emit) {
+                        Emit&& emit, Before&& before) {
   for (auto& c : cursors) {
     ARROW_RETURN_NOT_OK(advance(c, kind, symbols, venues, st.batches));
   }
@@ -199,6 +199,12 @@ arrow::Status mergeRows(std::vector<Cursor<Rec>>& cursors, RecordKind kind,
     if (!best) return arrow::Status::OK();
     group.clear();
     const std::int64_t ts  = headerOf(best->rows[best->at]).tsEventNs;
+    // ENC-1933: between messages, every earlier one applied (setBeforeMessage).
+    // The hook may stop the replay before this message.
+    if (before(ts) && stop != nullptr && stop->load(std::memory_order_relaxed)) {
+      st.stopped = true;
+      return arrow::Status::OK();
+    }
     const std::uint64_t sq = headerOf(best->rows[best->at]).providerSeq;
     while (!best->done) {
       const Rec& r = best->rows[best->at];
@@ -385,17 +391,28 @@ arrow::Result<ReplayStats> ReplaySource::replay(const IL1Store& l1, const Select
     return arrow::Status::OK();
   };
 
+  // Returns whether the hook ran. The flush applies only a message the next
+  // one would have flushed anyway (RecordAdapter::onMbo), so a set hook
+  // changes nothing the engine sees.
+  auto before = [this](std::int64_t ts) {
+    if (!before_) return false;
+    adapter_->flush();
+    before_(ts);
+    return true;
+  };
   arrow::Status merged;
   if (sel.kind == RecordKind::Trade) {
     std::vector<Cursor<TickRecord>> cursors;
     ARROW_RETURN_NOT_OK(open(cursors));
     merged = mergeRows(cursors, sel.kind, symbols_, venues_, st, cancel_, stop_,
-                       [&](const TickRecord& r) { adapter_->onTrade(toTradeRecord(r)); });
+                       [&](const TickRecord& r) { adapter_->onTrade(toTradeRecord(r)); },
+                       before);
   } else {
     std::vector<Cursor<BookRecord>> cursors;
     ARROW_RETURN_NOT_OK(open(cursors));
     merged = mergeRows(cursors, sel.kind, symbols_, venues_, st, cancel_, stop_,
-                       [&](const BookRecord& r) { adapter_->onMbo(toMboRecord(r)); });
+                       [&](const BookRecord& r) { adapter_->onMbo(toMboRecord(r)); },
+                       before);
   }
   // A failed read leaves the engine part-fed; the caller discards it (the
   // evaluator answers the region from a fresh engine), so nothing more is
