@@ -419,3 +419,42 @@ TEST(ReplaySourceStop, ASetStopFlagEndsTheReplayOkAndMarksItStopped) {
   EXPECT_FALSE(again->stopped);
   EXPECT_EQ(again->rows, 300u);
 }
+
+TEST(ReplaySourceBeforeMessage, TheHookSeesEveryMessageInOrderAndMayStopBeforeOne) {
+  // ENC-1933: asked before each venue message with its ts_event; setting the
+  // stop flag there ends the replay before that message.
+  ASSERT_TRUE(enterFillProcess().ok());
+  SymbolTable syms, venues;
+  WindowedL1Store l1(syms, venues);
+  l1.windows.push_back(Interval{at(0), at(5)});
+  l1.addTrades(tradesEverySecond(syms, venues, "FILL", at(0), at(5)));
+  ReplaySource::Options o;
+  o.engine.taHistoryMax = 1;
+  ReplaySource src(std::move(o));
+  std::atomic<bool> stop{false};
+  src.setStop(&stop);
+  std::vector<std::int64_t> seen;
+  src.setBeforeMessage([&](std::int64_t ts) {
+    seen.push_back(ts);
+    if (ts >= at(2)) stop = true;
+  });
+  Selection sel;
+  sel.symbols = {"FILL"};
+  sel.range   = TimeRange{at(0), at(5)};
+  auto r = src.replay(l1, sel);
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  EXPECT_TRUE(r->stopped);
+  EXPECT_EQ(r->rows, 120u) << "minutes 0 and 1, never the message at 2m";
+  ASSERT_EQ(seen.size(), 121u);
+  for (std::size_t i = 1; i < seen.size(); ++i) EXPECT_LT(seen[i - 1], seen[i]);
+  EXPECT_EQ(seen.back(), at(2));
+
+  stop = false;
+  src.setBeforeMessage(nullptr);
+  sel.range = TimeRange{at(2), at(5)};
+  auto rest = src.replay(l1, sel);
+  ASSERT_TRUE(rest.ok()) << rest.status().ToString();
+  EXPECT_FALSE(rest->stopped);
+  EXPECT_EQ(rest->rows, 180u);
+  EXPECT_EQ(seen.size(), 121u) << "a removed hook is never called";
+}
