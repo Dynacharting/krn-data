@@ -73,18 +73,21 @@
 //      as a cold region bucket: the start moves back one whole ingested
 //      window and the segment is replayed from scratch, both reads made
 //      again. `unreported` is UNFILLABLE.
-//   5c. EVERY BUCKET BOUNDARY (ENC-1933). Between the lower-edge read and the
-//      end read, the ledger is also read whenever a venue message starts a
-//      later bucket than the last (ReplaySource::setBeforeMessage: every
-//      earlier message applied, no extra L1 read), so a pending verdict is
-//      pinned to the ONE bucket F whose messages raised it. A failed check is
+//   5c. BEFORE EVERY MESSAGE (ENC-1933). Between the lower-edge read and the
+//      end read, the ledger is also read before every venue message
+//      (ReplaySource::setBeforeMessage: every earlier message applied, no
+//      extra L1 read), so a pending verdict is pinned to the ONE message
+//      that raised it, in bucket F. (Reading only at bucket boundaries is
+//      not enough: after a data gap the last key before a boundary can be
+//      the gap's far side, and L below would then reach back over buckets a
+//      narrower request answers.) A failed check is
 //      treated as a pending end read: widen while a window is left. When the
 //      run's start is reached:
 //        * L, the lowest bucket a value dropped in F can concern, is the
 //          least of F less the summed warm-up span, the bucket of the last
-//          key emitted while the checks passed (output keys rise, so this
-//          holds across a data gap too) and the bucket of every key emitted
-//          since; with none emitted before, the region's first warm bucket.
+//          key emitted before that message (output keys rise, so this holds
+//          across a data gap too) and the bucket of every key it emitted;
+//          with none emitted before, the region's first warm bucket.
 //        * [warmFrom, L) keeps its answer; [L, F + g) is NO DATA (D-p,
 //          D-s (ii)); [F + g, the segment's end) is evaluated again as a
 //          region of its own (its own planned start, widening, reads and

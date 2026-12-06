@@ -595,9 +595,10 @@ const char* kSilenceAtMinute23 =
 TEST_F(RegionEvaluatorTest, AnEndSilenceIsPinnedToItsBucketWhateverTheRequestWidth) {
   // Before ENC-1933 the wide request read the silence and answered its whole
   // segment no data, while the narrow one answered minute 20. Now the ledger
-  // is read at every bucket boundary: the check at 24m fails, so the silence
-  // is in minute 23, and a value dropped there may belong to minute 22 (the
-  // last key emitted before it). Minutes 20 and 21 keep their answers.
+  // is read before every message: the first cold drop (23:00) fails the next
+  // check, so the silence is in minute 23, and a value dropped there may
+  // belong to minute 22 (the last key emitted before it). Minutes 20 and 21
+  // keep their answers.
   store({{20, 30}});
   auto narrow = eval(kSilenceAtMinute23, {time(at(20), at(21) - 1)});
   ASSERT_TRUE(narrow.ok()) << narrow.status().ToString();
@@ -636,6 +637,45 @@ TEST_F(RegionEvaluatorTest, EveryRequestFromTheRunStartAgreesOnEverySharedBucket
   }
   EXPECT_NE(answers.back().at(21), "no data");
   EXPECT_EQ(answers.back().at(22), "no data");
+}
+
+TEST_F(RegionEvaluatorTest, ASilenceAfterADataGapIsPinnedToTheMessageThatRaisedIt) {
+  // From the ENC-1933 review. One run [20m, 40m) with trades only in [20m,
+  // 22m) and [30m, 40m). The node's outputs 122..124 are cold (30:01-30:03,
+  // prices 1802..1804) and the Filter passes prices below 1802: at 30:00 it
+  // passes 1801 (warm, key 30), then drops the cold ones. A narrow request
+  // hands its last bucket on at 30:00 and stops before the drops; a wide one
+  // reads them. Read only at bucket boundaries, the last key before the
+  // failing check was minute 21's (before the gap), and the wide answers made
+  // minutes 21..29 no data where the narrow ones answered. Read before every
+  // message, the last key before the drop is 30's: every request agrees.
+  const char* tree =
+      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":125,"coldFrom":121},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},1802]}}]})";
+  auto gapStore = [&] {
+    WindowedL1Store& s = store({});
+    s.windows = {Interval{at(20), at(40)}};
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(20), at(22)));
+    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(30), at(40)));
+  };
+  std::map<std::int64_t, std::map<std::int64_t, std::string>> answers;
+  for (const std::int64_t h : {21, 25, 29, 30, 35}) {
+    gapStore();
+    auto r = eval(tree, {time(at(20), at(h + 1) - 1)});
+    ASSERT_TRUE(r.ok()) << r.status().ToString();
+    ASSERT_FALSE(r->unfillable);
+    answers[h] = answerByMinute(*r, 20, h);
+  }
+  for (const auto& [h1, a1] : answers) {
+    for (const auto& [h2, a2] : answers) {
+      if (h2 <= h1) continue;
+      for (const auto& [m, a] : a1) {
+        EXPECT_EQ(a2.at(m), a) << "minute " << m << ": [20, " << h1 << "] vs [20, " << h2 << "]";
+      }
+    }
+  }
+  EXPECT_NE(answers.at(35).at(21), "no data");
+  EXPECT_EQ(answers.at(35).at(25), "") << "ingested and quiet: empty";
+  EXPECT_EQ(answers.at(35).at(30), "no data");
 }
 
 // The lower-edge case: a split's child is built on the first value, after

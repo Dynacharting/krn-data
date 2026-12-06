@@ -291,8 +291,8 @@ TEST_F(RegionBatchTest, AnEndReadPastAPartnersStopStaysByteIdentical) {
 }
 
 TEST_F(RegionBatchTest, ABoundaryCheckThatFailsInAGroupStaysByteIdentical) {
-  // ENC-1933: the ledger read at every bucket boundary. A split whose child is
-  // built after the lower-edge read at the run's start fails the check at 21m;
+  // ENC-1933: the ledger read before every message. A split whose child is
+  // built after the lower-edge read at the run's start fails a check in 20m;
   // alone, minute 20 is no data and the rest is evaluated again. A plain
   // window shares its replay and passes every check.
   store({{20, 30}});
