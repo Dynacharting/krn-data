@@ -854,6 +854,9 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       // read is followed by a silence, so extra records cannot turn their
       // pending back to satisfied. A node type that could would need this
       // retry for every verdict.
+      //
+      // ENC-1933: the same holds for a failed boundary check, and when the
+      // run's start is reached the failure is pinned to its bucket (`pin`).
       std::vector<std::string> unreported;
       const auto endRead = eng->warmth(s, t.needCount, &unreported);
       if (endRead == Engine::Warmth::Unreported) {
@@ -861,17 +864,20 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
         eng->drop(s);
         continue;
       }
-      if (endRead == Engine::Warmth::Cold && warm.size() > 1) {
+      const bool failed = watch[s].failed || endRead == Engine::Warmth::Cold;
+      if (failed && warm.size() > 1) {
         alone.push_back(s);
         continue;
       }
       t.res.stats.rows += eng->rows();
-      if (endRead == Engine::Warmth::Cold) {
+      if (failed) {
         if (wider < start) {
           ++t.res.stats.widenings;
           widen.push_back(s);
+        } else {
+          pin(t, eng->captured(s), watch[s], warmFrom, bEnd, run, work);
         }
-        continue;   // nothing collected, nothing computed: no data
+        continue;
       }
       if (collect(t, eng->captured(s), warmFrom, bEnd, handedOn(s), wider < start) ==
           Collected::Widen) {
