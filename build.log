@@ -539,3 +539,10 @@ In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-histo
 [ 96%] Built target krn_sql_baseline
 [ 97%] Linking CXX executable krn_b2_bench
 [ 97%] Built target krn_replay_parity
+[ 97%] Linking CXX executable krn_b1_transport
+[ 97%] Built target krn_b2_bench
+[ 97%] Built target krn_b1_transport
+[ 97%] Linking CXX executable krn_b3_bench
+[ 97%] Built target krn_b3_bench
+[ 98%] Linking CXX executable krn_data_tests
+[ 98%] Built target krn_data_tests
