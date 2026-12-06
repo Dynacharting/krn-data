@@ -8,6 +8,7 @@
 #include "ReplayTestSupport.hpp"
 
 #include <gtest/gtest.h>
+#include <iostream>
 #include <rapidjson/document.h>
 
 #include <boost/asio/steady_timer.hpp>
@@ -96,11 +97,14 @@ struct RunResult {
 };
 
 // One fresh engine: build the trees, replay, capture at the Responder.
+bool gReviewHook = false; std::size_t gReviewHookCalls = 0;
 RunResult runOnce(const IL1Store& l1, const Selection& sel, bool book) {
   RunResult out;
   ReplayCapture cap;
   ReplayCapture raw;   // key 1 alone, to check the event time stamp
   ReplaySource src(ReplaySource::Options{});
+  std::size_t hookCalls = 0;
+  if (gReviewHook) src.setBeforeMessage([&](std::int64_t) { ++hookCalls; });
   std::vector<tree::BuiltChain> chains;
   for (const auto& json : gateRequests(sel.symbols.front(), book)) {
     rapidjson::Document d;
@@ -121,6 +125,7 @@ RunResult runOnce(const IL1Store& l1, const Selection& sel, bool book) {
   EXPECT_TRUE(st.ok()) << st.status().ToString();
   if (st.ok()) out.stats = *st;
   out.io = src.pendingIoWork();
+  gReviewHookCalls = hookCalls;
   for (auto& c : chains) {
     for (auto& n : c.keepAlive) if (n) n->shutdown();
     if (c.head) c.head->shutdown();
@@ -523,4 +528,32 @@ TEST(ReplaySource, TickRecordCopiesEveryFieldTheAdapterReads) {
   EXPECT_EQ(t.tsEventNs, 5); EXPECT_EQ(t.providerSeq, 6u); EXPECT_EQ(t.symbolId, 3u);
   EXPECT_EQ(t.price, 2'000'000'000); EXPECT_EQ(t.size, 4u);
   EXPECT_EQ(t.aggressor, krn::Aggressor::Buy);
+}
+
+TEST(ReplaySource, ReviewHookChangesNothingOnMbo) {
+  const std::string dbn = std::string(KRN_DATA_SAMPLE_DIR) + "/xnas-itch-20220610.mbo.dbn";
+  SymbolTable syms, venues;
+  auto dec = replaytest::decodeDbnFile(dbn, syms, venues);
+  ASSERT_TRUE(dec.ok());
+  MemL1Store l1(syms, venues);
+  l1.batchRows = 97;
+  l1.addBook(std::move(dec->book));
+  Selection sel;
+  sel.symbols = {"MSFT"};
+  sel.range   = TimeRange{0, std::numeric_limits<std::int64_t>::max()};
+  sel.kind    = RecordKind::BookEvent;
+  gReviewHook = false;
+  const RunResult a = runOnce(l1, sel, true);
+  gReviewHook = true;
+  const RunResult b = runOnce(l1, sel, true);
+  l1.shuffleTiesSeed = 7;
+  const RunResult c = runOnce(l1, sel, true);
+  gReviewHook = false;
+  EXPECT_TRUE(a.bytes == b.bytes);
+  EXPECT_TRUE(a.bytes == c.bytes);
+  EXPECT_EQ(a.stats.adapter.frames, b.stats.adapter.frames);
+  EXPECT_EQ(a.stats.adapter.trades, b.stats.adapter.trades);
+  EXPECT_EQ(a.stats.adapter.pairedFills, b.stats.adapter.pairedFills);
+  EXPECT_EQ(a.stats.rows, b.stats.rows);
+  std::cout << "rows=" << a.stats.rows << " frames=" << a.stats.adapter.frames << " hookCalls=" << gReviewHookCalls << " values=" << a.values << "\n";
 }
