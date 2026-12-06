@@ -72,7 +72,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -160,16 +159,6 @@ public:
   // nullptr (the default) never stops.
   void setStop(const std::atomic<bool>* flag) noexcept { stop_ = flag; }
 
-  // ---- between venue messages (ENC-1933) ------------------------------------
-  // When set, `replay` calls `hook(ts)` before each venue message reaches the
-  // adapter, `ts` being that message's ts_event. Every earlier message has
-  // been applied by then: the adapter's buffered message is flushed first,
-  // exactly as the adapter itself does when a new message starts, so the
-  // engine is between values and a WarmupLedger may be read. The hook may set
-  // the stop flag (setStop); the replay then ends before this message, as
-  // above. On the replay thread; no clock. Empty (the default) calls nothing.
-  void setBeforeMessage(std::function<void(std::int64_t)> hook) { before_ = std::move(hook); }
-
   // ---- the no-timer assertion ---------------------------------------------
   // Whether anything is pending on the io_context the plugins were given: an
   // armed timer, a pending async operation, or a posted handler. Polls it once
@@ -201,8 +190,7 @@ private:
   std::unique_ptr<feed::RecordAdapter>             adapter_;
   const std::atomic<bool>*                         cancel_ = nullptr;
   const std::atomic<bool>*                         stop_   = nullptr;
-  std::function<void(std::int64_t)>                before_;
-  bool                                           haveKind_ = false;
+  bool                                            haveKind_ = false;
   RecordKind                                       kind_ = RecordKind::Trade;
 };
 
