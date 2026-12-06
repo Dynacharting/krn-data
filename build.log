@@ -546,3 +546,16 @@ In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-histo
 [ 97%] Built target krn_b3_bench
 [ 98%] Linking CXX executable krn_data_tests
 [ 98%] Built target krn_data_tests
+[ 99%] Linking CXX static library libkrn_data_replay.a
+[ 99%] Built target krn_data_replay
+[ 99%] Building CXX object data/CMakeFiles/krn_fill_tests.dir/tests/fill/FillProcessTest.cpp.o
+[ 99%] Building CXX object data/CMakeFiles/krn_fill_tests.dir/tests/fill/FillServerTest.cpp.o
+[100%] Building CXX object data/CMakeFiles/krn_data_replay_tests.dir/tests/replay/ReplaySourceTest.cpp.o
+[100%] Building CXX object data/CMakeFiles/krn_fill.dir/tools/krn_fill_main.cpp.o
+[100%] Building CXX object data/CMakeFiles/krn_region.dir/tools/krn_region_main.cpp.o
+[100%] Building CXX object data/CMakeFiles/krn_fill_tests.dir/tests/fill/RegionBatchTest.cpp.o
+[100%] Building CXX object data/CMakeFiles/krn_replay.dir/tools/krn_replay_main.cpp.o
+[100%] Building CXX object data/CMakeFiles/krn_fill_tests.dir/tests/fill/RegionEvaluatorTest.cpp.o
+[100%] Linking CXX executable krn_fill
+[100%] Linking CXX executable krn_replay
+[100%] Linking CXX executable krn_region
