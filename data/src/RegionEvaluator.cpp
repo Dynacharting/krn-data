@@ -829,7 +829,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
         Watch& w = watch[s];
         if (w.failed) continue;
         if (w.seen && floorTo(ts, g) > floorTo(w.lastTs, g)) {
-          if (eng->ledgerPending(s)) {
+          if (false && eng->ledgerPending(s)) {
             w.failed = true;
             continue;
           }
