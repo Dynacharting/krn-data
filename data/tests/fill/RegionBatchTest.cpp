@@ -290,6 +290,27 @@ TEST_F(RegionBatchTest, AnEndReadPastAPartnersStopStaysByteIdentical) {
   expectBatchEqualsAlone(reqs);
 }
 
+TEST_F(RegionBatchTest, ABoundaryCheckThatFailsInAGroupStaysByteIdentical) {
+  // ENC-1933: the ledger read at every bucket boundary. A split whose child is
+  // built after the lower-edge read at the run's start fails the check at 21m;
+  // alone, minute 20 is no data and the rest is evaluated again. A plain
+  // window shares its replay and passes every check.
+  store({{20, 30}});
+  const auto range = std::vector<RegionKeyRange>{timeRange(at(20), at(26) - 1)};
+  auto reqs = requests({
+      {R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}}]})",
+       range},
+      {R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})",
+       range},
+  });
+  auto split = evaluateRegion(*l1_, reqs[0], opts);
+  ASSERT_TRUE(split.ok()) << split.status().ToString();
+  ASSERT_EQ(split->notIngested.size(), 1u);
+  EXPECT_EQ(split->notIngested[0], (EventTimeRange{at(20), at(21) - 1}));
+  EXPECT_FALSE(split->records.empty());
+  expectBatchEqualsAlone(reqs);
+}
+
 TEST_F(RegionBatchTest, ARawFieldAndAComputedFieldShareAnEngineByteIdentically) {
   // lastPrice is delivered raw; macd_line is written by the market plugin's
   // tick computer, which needs 299 records: the second widens, the first

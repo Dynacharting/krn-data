@@ -643,7 +643,7 @@ struct Watch {
 void pin(Tree& t, const std::vector<StreamValue>& captured, const Watch& w,
          std::int64_t warmFrom, std::int64_t bEnd, const Interval& run,
          std::deque<Group>& work) {
-  if (true || !w.seen) return;
+  if (!w.seen) return;
   const std::int64_t g = t.g;
   const std::int64_t f = floorTo(w.lastTs, g);
   std::int64_t lowest = std::min(bEnd, floorTo(satSub(f, t.span), g));
