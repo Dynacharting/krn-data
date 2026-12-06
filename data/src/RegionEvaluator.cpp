@@ -167,8 +167,7 @@ public:
   // ENC-1933: `atMessage(ts)` is asked before each venue message of every
   // later replay (ReplaySource::setBeforeMessage: the engine is between
   // values, every earlier message applied); true ends that replay there,
-  // normally. nullptr removes it. The caller then knows the replay stopped
-  // by `stopped()`.
+  // normally. nullptr removes it.
   void watchMessages(std::function<bool(std::int64_t)> atMessage) {
     if (!atMessage) {
       src_->setBeforeMessage(nullptr);
@@ -178,7 +177,6 @@ public:
       if (f(ts)) stop_.store(true, std::memory_order_relaxed);
     });
   }
-  bool stopped() const noexcept { return stop_.load(std::memory_order_relaxed); }
 
   // The ledger alone (the planned count is met once the lower edge was):
   // whether any node says not yet. Between values only.
@@ -606,6 +604,73 @@ struct Group {
   std::int64_t       start = 0;
   std::int64_t       regionFrom = kMin;
 };
+
+// One tree's ledger checks over the final stretch (ENC-1933).
+struct Watch {
+  bool          seen   = false;   // a venue message of the stretch reached it
+  std::int64_t  lastTs = 0;       // the last such message applied before a failure
+  bool          failed = false;   // a boundary check read `pending`
+  std::size_t   capAtPass = 0;    // its capture's size at the last check that passed
+};
+
+// PINNING A PENDING LEDGER TO ITS BUCKET (ENC-1933; RegionEvaluator.hpp 5b),
+// when the run's start is reached and a ledger check after the lower edge
+// failed (a boundary check, or the end read). Every check before it passed,
+// so the messages that raised it are those since the last one that passed:
+// all of them in ONE bucket, F (the bucket of the last message applied).
+//
+//   * A value dropped there may belong to an earlier bucket: a window hands a
+//     bucket on with a later value. The lowest bucket it can concern is L, the
+//     least of: F less the tree's summed warm-up span (D-p's own depth); the
+//     bucket of the last key emitted while every check passed (an output's
+//     keys rise in replay order, so this bound also holds across a data gap,
+//     where F - span would not); and the bucket of every key emitted since
+//     that check (each may sit beside the silence). With no key emitted
+//     before, L is the region's first warm bucket.
+//   * [warmFrom, L) is collected as an unaffected run would be (no widening
+//     is left), computed warm before any failed check.
+//   * [L, F + g) is no data.
+//   * [F + g, bEnd) is the REST: evaluated again as a region of its own (a
+//     fresh engine from its own planned start, widening by whole ingested
+//     windows, its own lower-edge read and checks), exactly as a request
+//     starting there would be. A bucket's answer then does not depend on
+//     whether the request reached below it (the lower-edge case) or past it
+//     (the upper-edge case). Each rest starts at least one bucket later, so
+//     this ends; the cost is one more replay per failure.
+//
+// With no message in the stretch, the ledger changed with no value: nothing
+// pins it, and the whole segment is no data (ENC-1914's answer).
+void pin(Tree& t, const std::vector<StreamValue>& captured, const Watch& w,
+         std::int64_t warmFrom, std::int64_t bEnd, const Interval& run,
+         std::deque<Group>& work) {
+  if (!w.seen) return;
+  const std::int64_t g = t.g;
+  const std::int64_t f = floorTo(w.lastTs, g);
+  std::int64_t lowest = std::min(bEnd, floorTo(satSub(f, t.span), g));
+  std::optional<std::int64_t> lastBefore;
+  for (std::size_t i = 0; i < captured.size(); ++i) {
+    auto key = readOutputKey(t.res.keys, captured[i]);
+    if (!key.ok()) {
+      t.fail(key.status());
+      return;
+    }
+    const std::int64_t v = (*key)[static_cast<std::size_t>(t.etIdx)].i64;
+    if (i < w.capAtPass) {
+      lastBefore = lastBefore ? std::max(*lastBefore, v) : v;
+    } else {
+      lowest = std::min(lowest, floorTo(v, g));
+    }
+  }
+  lowest = std::min(lowest, lastBefore ? floorTo(*lastBefore, g) : warmFrom);
+  if (lowest > warmFrom) {
+    collect(t, captured, warmFrom, lowest, /*handedOn=*/false, /*canWiden=*/false);
+    if (t.done) return;
+  }
+  const std::int64_t rest = f + g;
+  if (rest < bEnd) {
+    work.push_back(Group{{&t}, std::max(run.fromNs, satSub(rest, t.span)), rest});
+  }
+}
 
 // Steps 4-6 for one segment of a group, in ONE engine. Each tree makes
 // exactly the replay calls it would make alone (the header's SHARED REPLAY):
