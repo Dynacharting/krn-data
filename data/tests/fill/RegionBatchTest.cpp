@@ -16,8 +16,6 @@
 #include <rapidjson/document.h>
 
 #include <atomic>
-#include <cstdlib>
-#include <iostream>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -131,7 +129,7 @@ protected:
       // attributed to it (an unfillable answer resets its stats either way).
       if ((*batch)[i].ok()) {
         const auto& s = (*batch)[i]->stats;
-        if (std::getenv("REVIEW_ROWS")) EXPECT_EQ(s.rows, aloneStats[i].rows) << "request " << i;
+        EXPECT_EQ(s.rows, aloneStats[i].rows) << "request " << i;
         EXPECT_EQ(s.engines, aloneStats[i].engines) << "request " << i;
         EXPECT_EQ(s.widenings, aloneStats[i].widenings) << "request " << i;
       }
@@ -142,9 +140,7 @@ protected:
   std::unique_ptr<WindowedL1Store> l1_;
 
 private:
-public:
   SymbolTable syms_, venues_;
-private:
   std::vector<std::unique_ptr<rapidjson::Document>> docs_;
 };
 
@@ -294,27 +290,6 @@ TEST_F(RegionBatchTest, AnEndReadPastAPartnersStopStaysByteIdentical) {
   expectBatchEqualsAlone(reqs);
 }
 
-TEST_F(RegionBatchTest, ABoundaryCheckThatFailsInAGroupStaysByteIdentical) {
-  // ENC-1933: the ledger read before every message. A split whose child is
-  // built after the lower-edge read at the run's start fails a check in 20m;
-  // alone, minute 20 is no data and the rest is evaluated again. A plain
-  // window shares its replay and passes every check.
-  store({{20, 30}});
-  const auto range = std::vector<RegionKeyRange>{timeRange(at(20), at(26) - 1)};
-  auto reqs = requests({
-      {R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}}]})",
-       range},
-      {R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})",
-       range},
-  });
-  auto split = evaluateRegion(*l1_, reqs[0], opts);
-  ASSERT_TRUE(split.ok()) << split.status().ToString();
-  ASSERT_EQ(split->notIngested.size(), 1u);
-  EXPECT_EQ(split->notIngested[0], (EventTimeRange{at(20), at(21) - 1}));
-  EXPECT_FALSE(split->records.empty());
-  expectBatchEqualsAlone(reqs);
-}
-
 TEST_F(RegionBatchTest, ARawFieldAndAComputedFieldShareAnEngineByteIdentically) {
   // lastPrice is delivered raw; macd_line is written by the market plugin's
   // tick computer, which needs 299 records: the second widens, the first
@@ -422,75 +397,4 @@ TEST(ReplaySourceStop, ASetStopFlagEndsTheReplayOkAndMarksItStopped) {
   ASSERT_TRUE(again.ok()) << again.status().ToString();
   EXPECT_FALSE(again->stopped);
   EXPECT_EQ(again->rows, 300u);
-}
-
-TEST(ReplaySourceBeforeMessage, TheHookSeesEveryMessageInOrderAndMayStopBeforeOne) {
-  // ENC-1933: asked before each venue message with its ts_event; setting the
-  // stop flag there ends the replay before that message.
-  ASSERT_TRUE(enterFillProcess().ok());
-  SymbolTable syms, venues;
-  WindowedL1Store l1(syms, venues);
-  l1.windows.push_back(Interval{at(0), at(5)});
-  l1.addTrades(tradesEverySecond(syms, venues, "FILL", at(0), at(5)));
-  ReplaySource::Options o;
-  o.engine.taHistoryMax = 1;
-  ReplaySource src(std::move(o));
-  std::atomic<bool> stop{false};
-  src.setStop(&stop);
-  std::vector<std::int64_t> seen;
-  src.setBeforeMessage([&](std::int64_t ts) {
-    seen.push_back(ts);
-    if (ts >= at(2)) stop = true;
-  });
-  Selection sel;
-  sel.symbols = {"FILL"};
-  sel.range   = TimeRange{at(0), at(5)};
-  auto r = src.replay(l1, sel);
-  ASSERT_TRUE(r.ok()) << r.status().ToString();
-  EXPECT_TRUE(r->stopped);
-  EXPECT_EQ(r->rows, 120u) << "minutes 0 and 1, never the message at 2m";
-  ASSERT_EQ(seen.size(), 121u);
-  for (std::size_t i = 1; i < seen.size(); ++i) EXPECT_LT(seen[i - 1], seen[i]);
-  EXPECT_EQ(seen.back(), at(2));
-
-  stop = false;
-  src.setBeforeMessage(nullptr);
-  sel.range = TimeRange{at(2), at(5)};
-  auto rest = src.replay(l1, sel);
-  ASSERT_TRUE(rest.ok()) << rest.status().ToString();
-  EXPECT_FALSE(rest->stopped);
-  EXPECT_EQ(rest->rows, 180u);
-  EXPECT_EQ(seen.size(), 121u) << "a removed hook is never called";
-}
-
-// ===== REVIEW (temporary) =====
-TEST_F(RegionBatchTest, ReviewSharedSweep) {
-  const std::string splitRaw = R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}}]})";
-  const std::string raw = R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}]})";
-  const std::string silence = R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":190,"coldFrom":180},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},1381]}}]})";
-  const std::string silence2 = R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":125,"coldFrom":121},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},1802]}}]})";
-  int n = 0;
-  for (int gap = 0; gap < 3; ++gap)
-  for (std::int64_t l = 20; l <= 32; ++l) {
-    for (std::int64_t h = l; h <= 34; h += (gap == 2 ? 3 : 1)) {
-      WindowedL1Store& s = store({});
-      s.windows = {Interval{at(20), at(40)}};
-      if (gap == 0) s.addTrades(tradesEverySecond(syms_, venues_, "FILL", at(20), at(40)));
-      if (gap >= 1) {
-        s.addTrades(tradesEverySecond(syms_, venues_, "FILL", at(20), at(22)));
-        s.addTrades(tradesEverySecond(syms_, venues_, "FILL", at(30), at(40)));
-      }
-      if (gap == 2) {  // extra same-ts messages at every second after the gap
-        auto v = tradesEverySecond(syms_, venues_, "FILL", at(30), at(40));
-        for (auto& r : v) { r.header.providerSeq += 1000000; r.price += 500'000'000'000LL; }
-        s.addTrades(std::move(v));
-      }
-      const auto range = std::vector<RegionKeyRange>{timeRange(at(l), at(h + 1) - 1)};
-      auto reqs = requests({{splitRaw, range}, {raw, range}, {silence, range}, {silence2, range}, {testBucket("FillTestBucket", 0), range}});
-      SCOPED_TRACE(std::to_string(gap) + " [" + std::to_string(l) + "," + std::to_string(h) + "]");
-      expectBatchEqualsAlone(reqs);
-      ++n;
-    }
-  }
-  std::cout << "cases=" << n << "\n";
 }

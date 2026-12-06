@@ -134,7 +134,6 @@ public:
   arrow::Status replay(const IL1Store& l1, const std::string& symbol, RecordKind kind,
                        std::int64_t from, std::int64_t to) {
     if (from >= to) return arrow::Status::OK();
-    stop_.store(false, std::memory_order_relaxed);
     Selection sel;
     sel.symbols = {symbol};
     sel.kind    = kind;
@@ -158,30 +157,11 @@ public:
   // is asked after each capture, on this thread.
   arrow::Status replayUntil(const IL1Store& l1, const std::string& symbol, RecordKind kind,
                             std::int64_t from, std::int64_t to, std::function<bool()> done) {
+    stop_.store(false, std::memory_order_relaxed);
     stopWhen_ = std::move(done);
     arrow::Status st = replay(l1, symbol, kind, from, to);
     stopWhen_ = nullptr;
     return st;
-  }
-
-  // ENC-1933: `atMessage(ts)` is asked before each venue message of every
-  // later replay (ReplaySource::setBeforeMessage: the engine is between
-  // values, every earlier message applied); true ends that replay there,
-  // normally. nullptr removes it.
-  void watchMessages(std::function<bool(std::int64_t)> atMessage) {
-    if (!atMessage) {
-      src_->setBeforeMessage(nullptr);
-      return;
-    }
-    src_->setBeforeMessage([this, f = std::move(atMessage)](std::int64_t ts) {
-      if (f(ts)) stop_.store(true, std::memory_order_relaxed);
-    });
-  }
-
-  // The ledger alone (the planned count is met once the lower edge was):
-  // whether any node says not yet. Between values only.
-  bool ledgerPending(std::size_t slot) const {
-    return !slots_[slot]->ledger->status().pending.empty();
   }
 
   // Called between replays, on this thread: between values (Fillability.hpp).
@@ -596,83 +576,11 @@ Collected collect(Tree& t, const std::vector<StreamValue>& captured, std::int64_
   return Collected::Done;
 }
 
-// Trees that replay one segment together from one start. `regionFrom` moves
-// the segment's first region bucket later: the REST of a segment after a
-// failed ledger check, evaluated as a region of its own (ENC-1933).
+// Trees that replay one segment together from one start.
 struct Group {
   std::vector<Tree*> members;
   std::int64_t       start = 0;
-  std::int64_t       regionFrom = kMin;
 };
-
-// One tree's ledger checks over the final stretch (ENC-1933).
-struct Watch {
-  bool          seen   = false;   // a venue message of the stretch reached it
-  std::int64_t  lastTs = 0;       // the last such message applied before a failure
-  bool          failed = false;   // a boundary check read `pending`
-  std::size_t   capAtPass = 0;    // its capture's size at the last check that passed
-};
-
-// PINNING A PENDING LEDGER TO ITS BUCKET (ENC-1933; RegionEvaluator.hpp 5c),
-// when the run's start is reached and a ledger check after the lower edge
-// failed (a boundary check, or the end read). Every check before it passed,
-// so the messages that raised it are those since the last one that passed:
-// ONE venue message (checks run before every message), in bucket F.
-//
-//   * A value dropped there may belong to an earlier bucket: a window hands a
-//     bucket on with a later value. The lowest bucket it can concern is L, the
-//     least of: F less the tree's summed warm-up span (D-p's own depth); the
-//     bucket of the last key emitted before that message (an output's keys
-//     rise in replay order, so this bound also holds across a data gap, where
-//     F - span would not; checking before EVERY message, not only at bucket
-//     boundaries, keeps it from falling back to a key before the gap: review
-//     of ENC-1933); and the bucket of every key that message emitted (each
-//     may sit beside the silence). With no key emitted before, L is the
-//     region's first warm bucket.
-//   * [warmFrom, L) is collected as an unaffected run would be (no widening
-//     is left), computed warm before any failed check.
-//   * [L, F + g) is no data.
-//   * [F + g, bEnd) is the REST: evaluated again as a region of its own (a
-//     fresh engine from its own planned start, widening by whole ingested
-//     windows, its own lower-edge read and checks), exactly as a request
-//     starting there would be. A bucket's answer then does not depend on
-//     whether the request reached below it (the lower-edge case) or past it
-//     (the upper-edge case). Each rest starts at least one bucket later, so
-//     this ends; the cost is one more replay per failure.
-//
-// With no message in the stretch, the ledger changed with no value: nothing
-// pins it, and the whole segment is no data (ENC-1914's answer).
-void pin(Tree& t, const std::vector<StreamValue>& captured, const Watch& w,
-         std::int64_t warmFrom, std::int64_t bEnd, const Interval& run,
-         std::deque<Group>& work) {
-  if (!w.seen) return;
-  const std::int64_t g = t.g;
-  const std::int64_t f = floorTo(w.lastTs, g);
-  std::int64_t lowest = std::min(bEnd, floorTo(satSub(f, t.span), g));
-  std::optional<std::int64_t> lastBefore;
-  for (std::size_t i = 0; i < captured.size(); ++i) {
-    auto key = readOutputKey(t.res.keys, captured[i]);
-    if (!key.ok()) {
-      t.fail(key.status());
-      return;
-    }
-    const std::int64_t v = (*key)[static_cast<std::size_t>(t.etIdx)].i64;
-    if (i < w.capAtPass) {
-      lastBefore = lastBefore ? std::max(*lastBefore, v) : v;
-    } else {
-      lowest = std::min(lowest, floorTo(v, g));
-    }
-  }
-  lowest = std::min(lowest, lastBefore ? floorTo(*lastBefore, g) : warmFrom);
-  if (lowest > warmFrom) {
-    collect(t, captured, warmFrom, lowest, /*handedOn=*/false, /*canWiden=*/false);
-    if (t.done) return;
-  }
-  const std::int64_t rest = f + g;
-  if (rest < bEnd) {
-    work.push_back(Group{{&t}, std::max(run.fromNs, satSub(rest, t.span)), rest});
-  }
-}
 
 // Steps 4-6 for one segment of a group, in ONE engine. Each tree makes
 // exactly the replay calls it would make alone (the header's SHARED REPLAY):
@@ -687,7 +595,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
   const ReplaySegment& seg = t0.segments[segIdx];
   const std::int64_t g    = t0.g;
   const std::int64_t span = t0.span;
-  const std::int64_t b0   = std::max(ceilTo(seg.answers.fromNs, g), grp.regionFrom);
+  const std::int64_t b0   = ceilTo(seg.answers.fromNs, g);
   const std::int64_t bEnd = floorTo(seg.answers.toNs, g);
   const std::int64_t start = grp.start;
   auto failAll = [&](const std::vector<Tree*>& ts, const arrow::Status& st) {
@@ -712,7 +620,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       // That tree alone fails; the rest start again without it.
       grp.members[i]->fail(st);
       eng.reset();
-      Group rest{{}, start, grp.regionFrom};
+      Group rest{{}, start};
       for (std::size_t j = 0; j < grp.members.size(); ++j) {
         if (j != i) rest.members.push_back(grp.members[j]);
       }
@@ -753,7 +661,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       // this one is not its attempt (stats only, never on the wire).
       if (from == start) --grp.members[s]->res.stats.engines;
     }
-    work.push_back(Group{members(slots), from, grp.regionFrom});
+    work.push_back(Group{members(slots), from});
   };
 
   arrow::Status st = eng->replay(l1, t0.symbol, t0.kind, start, b0);
@@ -813,43 +721,6 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // more, inside the run, in one read.
     const std::int64_t tailEnd = std::min(run.toNs, satAdd(satAdd(bEnd, span), g));
     std::int64_t readTo = std::max(bEnd, tailEnd);
-    // THE LEDGER BEFORE EVERY MESSAGE (ENC-1933): from here to the replay's
-    // last record, each warm tree's ledger is read before every venue
-    // message (every earlier message applied: ReplaySource::setBeforeMessage),
-    // so a `pending` that the end read alone would see for the whole segment
-    // is pinned to the message, and so the bucket, that raised it. No extra
-    // L1 read. A read can only
-    // make the nodes that carry a silence stricter (they hold `pending` once
-    // a satisfied read is followed by a silence), and the lower-edge read
-    // has already been made, so the end read's verdict is unchanged by it.
-    // When every watched tree has failed a check, the replay ends there.
-    std::vector<Watch> watch(grp.members.size());
-    for (std::size_t s : warm) watch[s].capAtPass = eng->captured(s).size();
-    eng->watchMessages([&](std::int64_t ts) {
-      bool allFailed = true;
-      for (std::size_t s : warm) {
-        Watch& w = watch[s];
-        if (w.failed) continue;
-        if (w.seen) {
-          if (eng->ledgerPending(s)) {
-            w.failed = true;
-            continue;
-          }
-          w.capAtPass = eng->captured(s).size();
-        }
-        w.seen   = true;
-        w.lastTs = ts;
-        allFailed = false;
-      }
-      return allFailed;
-    });
-    struct Unwatch {
-      Engine* e;
-      ~Unwatch() { e->watchMessages(nullptr); }
-    } unwatch{eng.get()};
-    auto everyWatchFailed = [&]() {
-      return std::all_of(warm.begin(), warm.end(), [&](std::size_t s) { return watch[s].failed; });
-    };
     st = eng->replay(l1, t0.symbol, t0.kind, at, readTo);
     if (st.IsCancelled() && cancelled(cancel)) return st;
     if (!st.ok()) return failAll(members(warm), st);
@@ -865,8 +736,8 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // first venue message after that output (ReplaySource::setStop), so it
     // costs the gap's empty range plus a few messages, never the next
     // session. A bucket's answer then does not depend on how far past it the
-    // request reaches (a pending ledger is pinned to its bucket: `pin`,
-    // RegionEvaluator.hpp 5c), and the quiet buckets after it are settled (empty),
+    // request reaches (except the second ledger read's no data, below and
+    // RegionEvaluator.hpp 5b: ENC-1933), and the quiet buckets after it are settled (empty),
     // not no data. Event time only, from L1's own rows and coverage and the
     // tree's own outputs: no wall clock.
     std::vector<std::size_t> seen(grp.members.size(), 0);
@@ -880,12 +751,8 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       }
       return false;
     };
-    // A tree whose ledger check failed is answered without its hand-on.
-    auto allHandedOn = [&]() {
-      return std::all_of(warm.begin(), warm.end(),
-                         [&](std::size_t s) { return watch[s].failed || handedOn(s); });
-    };
-    if (readTo < run.toNs && !everyWatchFailed() && !allHandedOn()) {
+    auto allHandedOn = [&]() { return std::all_of(warm.begin(), warm.end(), handedOn); };
+    if (readTo < run.toNs && !allHandedOn()) {
       st = eng->replayUntil(l1, t0.symbol, t0.kind, readTo, run.toNs, allHandedOn);
       if (st.IsCancelled() && cancelled(cancel)) return st;
       if (!st.ok()) return failAll(members(warm), st);
@@ -921,9 +788,6 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       // read is followed by a silence, so extra records cannot turn their
       // pending back to satisfied. A node type that could would need this
       // retry for every verdict.
-      //
-      // ENC-1933: the same holds for a failed boundary check, and when the
-      // run's start is reached the failure is pinned to its bucket (`pin`).
       std::vector<std::string> unreported;
       const auto endRead = eng->warmth(s, t.needCount, &unreported);
       if (endRead == Engine::Warmth::Unreported) {
@@ -931,20 +795,17 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
         eng->drop(s);
         continue;
       }
-      const bool failed = watch[s].failed || endRead == Engine::Warmth::Cold;
-      if (failed && warm.size() > 1) {
+      if (endRead == Engine::Warmth::Cold && warm.size() > 1) {
         alone.push_back(s);
         continue;
       }
       t.res.stats.rows += eng->rows();
-      if (failed) {
+      if (endRead == Engine::Warmth::Cold) {
         if (wider < start) {
           ++t.res.stats.widenings;
           widen.push_back(s);
-        } else {
-          pin(t, eng->captured(s), watch[s], warmFrom, bEnd, run, work);
         }
-        continue;
+        continue;   // nothing collected, nothing computed: no data
       }
       if (collect(t, eng->captured(s), warmFrom, bEnd, handedOn(s), wider < start) ==
           Collected::Widen) {
