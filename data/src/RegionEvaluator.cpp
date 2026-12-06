@@ -613,7 +613,7 @@ struct Watch {
   std::size_t   capAtPass = 0;    // its capture's size at the last check that passed
 };
 
-// PINNING A PENDING LEDGER TO ITS BUCKET (ENC-1933; RegionEvaluator.hpp 5b),
+// PINNING A PENDING LEDGER TO ITS BUCKET (ENC-1933; RegionEvaluator.hpp 5c),
 // when the run's start is reached and a ledger check after the lower edge
 // failed (a boundary check, or the end read). Every check before it passed,
 // so the messages that raised it are those since the last one that passed:
@@ -863,8 +863,8 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
     // first venue message after that output (ReplaySource::setStop), so it
     // costs the gap's empty range plus a few messages, never the next
     // session. A bucket's answer then does not depend on how far past it the
-    // request reaches (except the second ledger read's no data, below and
-    // RegionEvaluator.hpp 5b: ENC-1933), and the quiet buckets after it are settled (empty),
+    // request reaches (a pending ledger is pinned to its bucket: `pin`,
+    // RegionEvaluator.hpp 5c), and the quiet buckets after it are settled (empty),
     // not no data. Event time only, from L1's own rows and coverage and the
     // tree's own outputs: no wall clock.
     std::vector<std::size_t> seen(grp.members.size(), 0);
