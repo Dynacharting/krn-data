@@ -15,6 +15,8 @@
 #include <rapidjson/document.h>
 
 #include <algorithm>
+#include <functional>
+#include <iostream>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -1079,4 +1081,137 @@ TEST(RegionEvaluatorKeys, TheFilterForAnyOrderedKeyIsInItsOwnDtype) {
   i.grid = I(5);
   EXPECT_TRUE(regionKeepsKey(i, I(6), I(10), I(20))) << "[6, 11) straddles lo";
   EXPECT_FALSE(regionKeepsKey(i, I(5), I(10), I(20))) << "[5, 10) ends at lo";
+}
+
+// ===== REVIEW (temporary) =====
+namespace {
+std::map<std::int64_t, std::string> valByMinute(const RegionResult& r, std::int64_t lo, std::int64_t hi) {
+  std::map<std::int64_t, std::string> out;
+  for (std::int64_t m = lo; m <= hi; ++m) {
+    const std::int64_t b = at(m);
+    const bool none = std::any_of(r.notIngested.begin(), r.notIngested.end(),
+                                  [&](const EventTimeRange& n) { return n.lo <= b && b <= n.hi; });
+    out[m] = none ? "ND" : "";
+  }
+  for (const auto& rec : r.records) {
+    const std::int64_t m = (rec.key.at(0).i64 - kT0) / kMinNs;
+    if (m < lo || m > hi) continue;
+    const double* v = std::get_if<double>(&rec.value.value);
+    out[m] += std::to_string(v ? *v : -1.0) + (rec.value.warm ? "w" : "c") + ";";
+  }
+  return out;
+}
+// k messages per second at the same ts (distinct seq), prices distinct.
+std::vector<TickRecord> tradesSameTs(SymbolTable& syms, SymbolTable& venues, std::int64_t from,
+                                     std::int64_t to, int k, int rowsPerMsg = 1) {
+  std::vector<TickRecord> v;
+  for (std::int64_t t = from; t < to; t += kSecNs) {
+    for (int j = 0; j < k; ++j) {
+      for (int r = 0; r < rowsPerMsg; ++r) {
+        TickRecord rec;
+        rec.header.tsEventNs = t;
+        rec.header.tsRecvNs = t;
+        rec.header.providerSeq = static_cast<std::uint64_t>((t - kT0) / kSecNs) * 10 + j + 1;
+        rec.header.symbolId = syms.intern("FILL");
+        rec.header.venueId = venues.intern("XNAS");
+        rec.kind = RecordKind::Trade;
+        rec.price = (((t - kT0) / kSecNs) * 10 + j * 3 + r + 1) * 1'000'000'000LL;
+        rec.size = 100 + r;
+        v.push_back(rec);
+      }
+    }
+  }
+  return v;
+}
+}  // namespace
+
+class ReviewSweep : public RegionEvaluatorTest {
+protected:
+  using Loader = std::function<void()>;
+  void sweep(const std::string& tree, const std::string& truthTree, Loader load, std::int64_t lo,
+             std::int64_t hi, bool lowerToo = true) {
+    load();
+    auto truth = eval(truthTree, {time(at(lo), at(hi + 1) - 1)});
+    ASSERT_TRUE(truth.ok());
+    auto tv = valByMinute(*truth, lo, hi);
+    std::map<std::pair<std::int64_t, std::int64_t>, std::map<std::int64_t, std::string>> answers;
+    for (std::int64_t l = lo; l <= (lowerToo ? hi : lo); ++l) {
+      for (std::int64_t h = l; h <= hi; ++h) {
+        load();
+        auto r = eval(tree, {time(at(l), at(h + 1) - 1)});
+        ASSERT_TRUE(r.ok()) << r.status().ToString();
+        ASSERT_FALSE(r->unfillable);
+        answers[{l, h}] = valByMinute(*r, l, h);
+      }
+    }
+    int wrong = 0, width = 0;
+    const auto ref = [&](std::int64_t m) { return lowerToo ? answers.at({m, m}).at(m) : answers.at({lo, hi}).at(m); };
+    for (const auto& [range, ans] : answers) {
+      for (const auto& [m, a] : ans) {
+        if (!truthTree.empty() && a != "ND" && a != tv.at(m)) {
+          if (wrong++ < 5)
+            ADD_FAILURE() << "WRONG DATA minute " << m << " of [" << range.first << "," << range.second
+                          << "]: got '" << a.substr(0, 80) << "' truth '" << tv.at(m).substr(0, 80) << "'";
+        }
+        if (a != ref(m)) {
+          if (width++ < 5)
+            ADD_FAILURE() << "WIDTH minute " << m << " of [" << range.first << "," << range.second
+                          << "]: '" << a.substr(0, 80) << "' vs ref '" << ref(m).substr(0, 80) << "'";
+        }
+      }
+    }
+    std::string summary;
+    for (std::int64_t m = lo; m <= hi; ++m) { auto x = ref(m); summary += std::to_string(m) + ":" + (x=="ND"?"ND":x.empty()?"empty":"data") + " "; }
+    std::cout << "ref answers: " << summary << "\nwrong=" << wrong << " width=" << width << "\n";
+  }
+};
+
+const char* kSplitWindow =
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"Chain","stages":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]}}]})";
+const char* kWindowOnly =
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})";
+const char* kSplitRaw =
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}}]})";
+const char* kRaw =
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}]})";
+const char* kGapSilence =
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":125,"coldFrom":121},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},1802]}}]})";
+
+#define GAPSTORE(a,b,c,d) [&] { WindowedL1Store& s = store({}); s.windows = {Interval{at(20), at(40)}}; \
+  s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(a), at(b))); \
+  s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(c), at(d))); }
+
+TEST_F(ReviewSweep, SplitRawWholeRun) { sweep(kSplitRaw, kRaw, [&] { store({{20, 30}}); }, 20, 29); }
+TEST_F(ReviewSweep, SplitWindowWholeRun) { sweep(kSplitWindow, kWindowOnly, [&] { store({{20, 30}}); }, 20, 29); }
+TEST_F(ReviewSweep, SplitWindowGapAtRunStart) { sweep(kSplitWindow, kWindowOnly, GAPSTORE(24, 28, 28, 32), 21, 31); }
+TEST_F(ReviewSweep, SplitWindowGapInside) { sweep(kSplitWindow, kWindowOnly, GAPSTORE(23, 25, 28, 32), 21, 31); }
+TEST_F(ReviewSweep, SplitRawGapInside) { sweep(kSplitRaw, kRaw, GAPSTORE(23, 25, 28, 32), 20, 31); }
+// upper-edge only (synthetic cold counting depends on the replay start)
+TEST_F(ReviewSweep, GapSilenceUpper) { sweep(kGapSilence, "", GAPSTORE(20, 22, 30, 40), 20, 36, false); }
+TEST_F(ReviewSweep, GapSilenceUpperAllH) {
+  // every [20,h] vs [20,36]
+  sweep(kGapSilence, "", GAPSTORE(20, 22, 30, 40), 20, 36, false);
+}
+// several messages at one ts: 3 per second
+#define SAMETS(k, rows) [&] { WindowedL1Store& s = store({}); s.windows = {Interval{at(20), at(40)}}; \
+  s.addTrades(tradesSameTs(syms(), venues(), at(20), at(22), k, rows)); \
+  s.addTrades(tradesSameTs(syms(), venues(), at(30), at(40), k, rows)); }
+TEST_F(ReviewSweep, SplitRawSameTs) { sweep(kSplitRaw, kRaw, SAMETS(3, 1), 20, 34); }
+TEST_F(ReviewSweep, SplitWindowSameTs) { sweep(kSplitWindow, kWindowOnly, SAMETS(3, 1), 21, 34); }
+TEST_F(ReviewSweep, SplitRawMultiRowMsg) { sweep(kSplitRaw, kRaw, SAMETS(2, 3), 20, 34); }
+// cold drop and pass inside one same-ts burst: 30:00 has 3 msgs, value#121 (msg 1 at 30:00) warm passes,
+// #122..124 cold. Filter passes < 18003 (prices at 30:00 are 18001,18004,18007)
+TEST_F(ReviewSweep, SameTsSilenceUpper) {
+  const char* t = R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":125,"coldFrom":121},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},18003]}}]})";
+  WindowedL1Store* dummy = nullptr; (void)dummy;
+  sweep(t, "", [&] { WindowedL1Store& s = store({}); s.windows = {Interval{at(20), at(40)}};
+    s.addTrades(tradesSameTs(syms(), venues(), at(20), at(20) + 40 * kSecNs, 3, 1));
+    s.addTrades(tradesSameTs(syms(), venues(), at(30), at(40), 3, 1)); }, 20, 36, false);
+}
+// pass and cold drop in ONE multi-row message (same ts, same seq)
+TEST_F(ReviewSweep, OneMessageSilenceUpper) {
+  const char* t = R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":125,"coldFrom":121},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},18002]}}]})";
+  sweep(t, "", [&] { WindowedL1Store& s = store({}); s.windows = {Interval{at(20), at(40)}};
+    s.addTrades(tradesSameTs(syms(), venues(), at(20), at(20) + 120 * kSecNs, 1, 1));
+    s.addTrades(tradesSameTs(syms(), venues(), at(30), at(40), 1, 3)); }, 20, 36, false);
 }
