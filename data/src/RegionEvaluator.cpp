@@ -828,7 +828,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
       for (std::size_t s : warm) {
         Watch& w = watch[s];
         if (w.failed) continue;
-        if (w.seen && floorTo(ts, g) > floorTo(w.lastTs, g)) {
+        if (w.seen) {
           if (eng->ledgerPending(s)) {
             w.failed = true;
             continue;

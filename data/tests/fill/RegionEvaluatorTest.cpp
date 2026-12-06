@@ -1040,28 +1040,3 @@ TEST(RegionEvaluatorKeys, TheFilterForAnyOrderedKeyIsInItsOwnDtype) {
   EXPECT_TRUE(regionKeepsKey(i, I(6), I(10), I(20))) << "[6, 11) straddles lo";
   EXPECT_FALSE(regionKeepsKey(i, I(5), I(10), I(20))) << "[5, 10) ends at lo";
 }
-
-// ===== REVIEW (temporary) =====
-TEST_F(RegionEvaluatorTest, ReviewGapWidth) {
-  // 120 values in [20,22), then a gap, then [30,40). Outputs 122..124 (30:01..30:03) are cold;
-  // the Filter passes 30:00's price 1801 (warm) and drops the cold ones.
-  const char* tree =
-      R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"FillTestColdFirst","periodMs":60000,"warmValues":125,"coldFrom":121},{"type":"Filter","when":{"op":"lt","args":[{"ref":"value"},1802]}}]})";
-  auto load = [&] {
-    WindowedL1Store& s = store({});
-    s.windows = {Interval{at(20), at(40)}};
-    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(20), at(22)));
-    s.addTrades(tradesEverySecond(syms(), venues(), "FILL", at(30), at(40)));
-  };
-  for (std::int64_t h : {21, 25, 29, 30, 35}) {
-    load();
-    auto r = eval(tree, {time(at(20), at(h + 1) - 1)});
-    ASSERT_TRUE(r.ok()) << r.status().ToString();
-    std::string ni;
-    for (auto& n : r->notIngested) ni += "[" + std::to_string((n.lo - kT0) / kMinNs) + "," + std::to_string((n.hi + 1 - kT0) / kMinNs) + ") ";
-    std::string mins;
-    for (auto m : minutes(*r)) mins += std::to_string(m) + " ";
-    std::cout << "[20," << h << "]: records in minutes {" << mins << "} records=" << r->records.size()
-              << " notIngested " << ni << "\n";
-  }
-}
