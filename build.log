@@ -407,3 +407,5 @@ In file included from /home/ndrandal/encultured-workspace/trees/chart-fill-histo
 [ 85%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/visitor.cc.o
 [ 85%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/c/bridge.cc.o
 [ 85%] Building CXX object _deps/arrow-build/src/arrow/CMakeFiles/arrow_objlib.dir/c/dlpack.cc.o
+[ 85%] Linking CXX static library libkrn_connector_market.a
+[ 85%] Built target krn_connector_market
