@@ -1130,10 +1130,13 @@ protected:
   using Loader = std::function<void()>;
   void sweep(const std::string& tree, const std::string& truthTree, Loader load, std::int64_t lo,
              std::int64_t hi, bool lowerToo = true) {
-    load();
-    auto truth = eval(truthTree, {time(at(lo), at(hi + 1) - 1)});
-    ASSERT_TRUE(truth.ok());
-    auto tv = valByMinute(*truth, lo, hi);
+    std::map<std::int64_t, std::string> tv;
+    if (!truthTree.empty()) {
+      load();
+      auto truth = eval(truthTree, {time(at(lo), at(hi + 1) - 1)});
+      ASSERT_TRUE(truth.ok());
+      tv = valByMinute(*truth, lo, hi);
+    }
     std::map<std::pair<std::int64_t, std::int64_t>, std::map<std::int64_t, std::string>> answers;
     for (std::int64_t l = lo; l <= (lowerToo ? hi : lo); ++l) {
       for (std::int64_t h = l; h <= hi; ++h) {
