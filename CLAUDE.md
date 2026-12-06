@@ -132,6 +132,13 @@ ClickHouse as `resolveNativeConfig`. It prints `krn_fill: listening on <addr>:<p
 ready, and exits 0 on SIGINT/SIGTERM or 2 if it could not run. Tests are in `krn_fill_tests`
 (`FillServerTest.cpp`, over a real socket).
 
+MBO-derived trades check (ENC-1777, chart fill D-i, light: a report, never a gate):
+`STACK_PORT_OFFSET=<n> build/data/krn_mbo_trades_check --symbol NVDA --day YYYYMMDD` reads
+both `book_events` and `trades` for the day, turns each into ObTradeEvents through krn-common's
+`RecordAdapter` (`MboTradesCheck.hpp`, in `krn_data_replay`), and matches them exactly, then
+with the aggressor differing, then within a time tolerance, and compares minute bars. Results:
+`data/bench/mbo-trades-check-nvda.md`. Exit 0 ran, 2 could not run.
+
 B3 (ENC-1778, chart fill D-y): the benchmark configure plus a ClickHouse with ingested days, then
 `STACK_PORT_OFFSET=<n> KRN_B3_LOCK=<lock> data/bench/run_b3.sh build`. It starts its own pinned
 `krn_fill`, and `krn_b3_bench` times each cell over the wire, cold and warm, to its last

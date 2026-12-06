@@ -230,6 +230,9 @@ add_library(krn_data_replay STATIC
   # ENC-1775: the krn_fill server (WebSocket JSON, one evaluation at a time).
   "${CMAKE_CURRENT_SOURCE_DIR}/src/FillServer.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/FillServer.hpp"
+  # ENC-1777: the light D-i check, MBO-derived trades against `trades`.
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/MboTradesCheck.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/krn/data/MboTradesCheck.hpp"
 )
 target_include_directories(krn_data_replay PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(krn_data_replay PUBLIC krn_data krn_connector_market)
@@ -249,6 +252,15 @@ krn_apply_warnings(krn_replay)
 add_executable(krn_region "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_region_main.cpp")
 target_link_libraries(krn_region PRIVATE krn_data_replay)
 krn_apply_warnings(krn_region)
+
+# krn_mbo_trades_check -- the light chart-fill D-i check (ENC-1777): one
+# (symbol, day) of trades derived from book_events' MBO executions against
+# the trades table, both out of L1. A report, never a gate: 0 ran, 2 could
+# not run. Results: bench/mbo-trades-check-nvda.md.
+add_executable(krn_mbo_trades_check
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/krn_mbo_trades_check_main.cpp")
+target_link_libraries(krn_mbo_trades_check PRIVATE krn_data_replay)
+krn_apply_warnings(krn_mbo_trades_check)
 
 # krn_fill -- the chart fill's region server (ENC-1775; chart-fill SPEC D-e):
 # its own process, apart from live krn. Wire and port contract:
