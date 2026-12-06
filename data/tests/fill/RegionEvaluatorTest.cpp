@@ -15,6 +15,7 @@
 #include <rapidjson/document.h>
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
 #include <iostream>
 #include <cstdint>
@@ -1217,4 +1218,35 @@ TEST_F(ReviewSweep, OneMessageSilenceUpper) {
   sweep(t, "", [&] { WindowedL1Store& s = store({}); s.windows = {Interval{at(20), at(40)}};
     s.addTrades(tradesSameTs(syms(), venues(), at(20), at(20) + 120 * kSecNs, 1, 1));
     s.addTrades(tradesSameTs(syms(), venues(), at(30), at(40), 1, 3)); }, 20, 36, false);
+}
+
+// ===== REVIEW PERF (temporary) =====
+TEST_F(RegionEvaluatorTest, ReviewPerf) {
+  WindowedL1Store& s = store({});
+  s.windows = {Interval{at(0), at(390)}};
+  std::vector<TickRecord> v;
+  for (std::int64_t t = at(0); t < at(390); t += kSecNs / 10) {
+    TickRecord r;
+    r.header.tsEventNs = t; r.header.tsRecvNs = t;
+    r.header.providerSeq = static_cast<std::uint64_t>((t - kT0) / (kSecNs / 10)) + 1;
+    r.header.symbolId = syms().intern("FILL"); r.header.venueId = venues().intern("XNAS");
+    r.kind = RecordKind::Trade; r.price = (1000 + ((t - kT0) / kSecNs) % 97) * 1'000'000'000LL; r.size = 100;
+    v.push_back(r);
+  }
+  s.addTrades(std::move(v));
+  std::vector<std::unique_ptr<rapidjson::Document>> docs;
+  std::vector<RegionRequest> reqs;
+  for (const char* fn : {"first", "max", "min", "last"}) {
+    docs.push_back(std::make_unique<rapidjson::Document>());
+    std::string j = std::string(R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":")") + fn + R"("}]})";
+    docs.back()->Parse(j.c_str());
+    reqs.push_back(RegionRequest{docs.back().get(), {time(at(1), at(389) - 1)}});
+  }
+  for (int rep = 0; rep < 3; ++rep) {
+    auto t0 = std::chrono::steady_clock::now();
+    auto r = evaluateRegions(l1(), reqs, opts);
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    ASSERT_TRUE(r.ok());
+    std::cout << "PERF ms=" << ms << " records=" << (*r)[0]->records.size() << "\n";
+  }
 }
