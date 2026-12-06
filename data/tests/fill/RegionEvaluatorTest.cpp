@@ -1104,7 +1104,7 @@ protected:
 };
 
 const char* kSplitWindow =
-    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"FillTestColdFirst","periodMs":60000,"warmValues":0}},{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})";
+    R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"GroupSplit","child":{"type":"Chain","stages":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]}}]})";
 const char* kWindowOnly =
     R"({"streamKey":"FILL","field":"lastPrice","pipeline":[{"type":"TumblingWindow","periodMs":60000},{"type":"VectorReducer","fn":"max"}]})";
 const char* kSplitRaw =
