@@ -930,7 +930,7 @@ arrow::Status runGroup(const IL1Store& l1, const RegionEvaluatorOptions& opts,
         continue;
       }
       const bool failed = watch[s].failed || endRead == Engine::Warmth::Cold;
-      if (endRead == Engine::Warmth::Cold && warm.size() > 1) {
+      if (false && failed && warm.size() > 1) {
         alone.push_back(s);
         continue;
       }
