@@ -576,6 +576,7 @@ std::map<std::int64_t, std::string> answerByMinute(const RegionResult& r, std::i
   }
   for (const auto& rec : r.records) {
     const std::int64_t m = (rec.key.at(0).i64 - kT0) / kMinNs;
+    if (m < lo || m > hi) continue;
     const double* v = std::get_if<double>(&rec.value.value);
     out[m] += std::to_string(v ? *v : -1.0) + (rec.value.warm ? "w" : "c") + "@" +
               std::to_string(rec.value.eventTimeNs) + "/" +
