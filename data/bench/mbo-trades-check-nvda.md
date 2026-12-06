@@ -62,35 +62,47 @@ down to the nanosecond event time and the aggressor.
 
 ## The differences
 
-All 19 extra trades come from three cross messages:
+All 19 extra trades carry the event time of one of three crosses:
 
-| day | cross | ts_event | cross print (T, in both tables) | extra F rows (MBO only) | extra shares |
+| day | cross | ts_event | cross print (T, in both tables) | extra F-only messages (MBO only), sizes | extra shares |
 |---|---|---|---|---|---:|
 | 2026-10-27 | close, 16:00 ET | `…1200520645910` | 14,321,612 @ 217.94 | 8: 40, 721, 100, 40, 1500, 1100, 1500, 100 | 5,101 |
 | 2026-11-05 | open, 09:30 ET | `…9001193997687` | 1,882,053 @ 196.00 | 4: 100, 42, 83, 2 | 227 |
 | 2026-11-05 | close, 16:00 ET | `…2400515941602` | 31,393,051 @ 181.60 | 7: 133, 242, 238, 95, 100, 99, 100 | 1,007 |
 
-Here is what one of these messages holds, using the 10-27 close as the example:
+Here is what L1 holds at one of these event times, using the 10-27 close as the example. A
+venue message is the rows sharing `(ts_event, provider_seq)`, and this one event time holds 9
+of them:
 
-- one `T` row with order id 0 and no side: the cross print, 14,321,612 shares, flag `F_LAST`;
-- for each displayed order filled in the cross, an `F` row at the cross price (217.94), with
-  that order's id and filled size;
-- for each of those orders, a `Delete` at the order's own resting price (217.91 to 217.93).
+- `provider_seq` 835113937 to 835113944: one message per displayed order filled in the
+  cross. Each holds an `F` row at the cross price (217.94), with that order's id and filled
+  size, and a `Delete` at the order's own resting price (217.91 to 217.93). **None of them
+  holds a `T`.**
+- `provider_seq` 835113945: the cross print alone. It is one `T` row with order id 0 and no
+  side, 14,321,612 shares, flag `F_LAST`.
 
-The trades table has the cross print only, which is right: the cross volume already includes
-the displayed shares. An F's size never equals the cross size, so `translateMessage` cannot
-pair it with the T. Each unpaired F then becomes its own execution, and the derived trades
+The 11-05 open and close have the same shape: one F+Delete message per filled order, then
+the cross print in its own message. (The 11-05 open's event time also holds two ordinary
+T+F executions, which pair and match.)
+
+The trades table has the cross print only. That is right if the cross volume already
+includes the displayed shares, which is the ITCH convention: the fills are non-printable
+executions, and the cross message carries the volume. The data fits it, but this check
+cannot prove it from L1 alone. A message with an F and no T leaves `translateMessage`
+nothing to pair the F with, so the F becomes its own execution, and the derived trades
 count those shares twice.
 
-Not every cross has these fills. The 10-29 close cross is a single `T` row with no `F`
-rows, which is why that day is identical. None of the opening crosses on 10-27 or 10-29
-has an F either: those messages are one T plus re-added orders.
+Across all three days, the only F rows without a T in their message are exactly these 19
+(8, 0 and 11).
 
-**What a fix would look like (for krn-common, not done here).** Treat an F that has no T in
-the same message as a book-only fill: it updates the book but is not a print. On these three
-days nothing else would change. Every MBO-derived trade outside these 19 is either a T+F
-pair or a T on its own, and all of them match the table exactly. Filed as a follow-up (see
-the ticket).
+Not every cross has these fills. The 10-29 close cross is a single `T` row with no `F`
+rows anywhere at its event time, which is why that day is identical. The opening crosses
+on 10-27 and 10-29 have no F either: their event time holds the T plus re-added orders.
+
+**What a fix would look like (for krn-common, not done here).** Treat an F whose message has
+no T as a book-only fill: it updates the book but is not a print. On these three days
+nothing else would change. Every MBO-derived trade outside these 19 is either a T+F
+pair or a T on its own, and all of them match the table exactly. Filed as ENC-2022.
 
 ## The check can fail (falsified)
 
