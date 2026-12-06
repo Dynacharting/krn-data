@@ -81,8 +81,9 @@ TEST(MboTradesCheck, ThreePassesAndTheResidue) {
       trade(50, 5),                       // only MBO
   };
   const std::vector<mt::Trade> table{
-      trade(10, 1), trade(20, 2, Aggressor::Sell), trade(35, 3), trade(400, 4),
+      trade(10, 1), trade(20, 2, Aggressor::Sell), trade(35, 3),
       trade(60, 6),                       // only table
+      trade(400, 4),
   };
   const auto d = mt::compare(mbo, table, /*toleranceNs=*/10);
   EXPECT_EQ(d.mboTrades, 5u);
