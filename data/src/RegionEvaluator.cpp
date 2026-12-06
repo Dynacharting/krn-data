@@ -134,6 +134,7 @@ public:
   arrow::Status replay(const IL1Store& l1, const std::string& symbol, RecordKind kind,
                        std::int64_t from, std::int64_t to) {
     if (from >= to) return arrow::Status::OK();
+    stop_.store(false, std::memory_order_relaxed);
     Selection sel;
     sel.symbols = {symbol};
     sel.kind    = kind;
@@ -157,11 +158,32 @@ public:
   // is asked after each capture, on this thread.
   arrow::Status replayUntil(const IL1Store& l1, const std::string& symbol, RecordKind kind,
                             std::int64_t from, std::int64_t to, std::function<bool()> done) {
-    stop_.store(false, std::memory_order_relaxed);
     stopWhen_ = std::move(done);
     arrow::Status st = replay(l1, symbol, kind, from, to);
     stopWhen_ = nullptr;
     return st;
+  }
+
+  // ENC-1933: `atMessage(ts)` is asked before each venue message of every
+  // later replay (ReplaySource::setBeforeMessage: the engine is between
+  // values, every earlier message applied); true ends that replay there,
+  // normally. nullptr removes it. The caller then knows the replay stopped
+  // by `stopped()`.
+  void watchMessages(std::function<bool(std::int64_t)> atMessage) {
+    if (!atMessage) {
+      src_->setBeforeMessage(nullptr);
+      return;
+    }
+    src_->setBeforeMessage([this, f = std::move(atMessage)](std::int64_t ts) {
+      if (f(ts)) stop_.store(true, std::memory_order_relaxed);
+    });
+  }
+  bool stopped() const noexcept { return stop_.load(std::memory_order_relaxed); }
+
+  // The ledger alone (the planned count is met once the lower edge was):
+  // whether any node says not yet. Between values only.
+  bool ledgerPending(std::size_t slot) const {
+    return !slots_[slot]->ledger->status().pending.empty();
   }
 
   // Called between replays, on this thread: between values (Fillability.hpp).
