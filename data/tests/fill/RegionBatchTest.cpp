@@ -140,7 +140,9 @@ protected:
   std::unique_ptr<WindowedL1Store> l1_;
 
 private:
+public:
   SymbolTable syms_, venues_;
+private:
   std::vector<std::unique_ptr<rapidjson::Document>> docs_;
 };
 
