@@ -88,9 +88,12 @@ captures at the Responder. Past the region it reads on until every tree's output
 at or after the region's last bucket end (live's hand-on, ENC-1906: Friday's last bar closes on
 Monday's first trade), in one read to the run's end that `ReplaySource::setStop` ends there; a
 bucket after the last emission of a run is not ingested. After the last record the ledger is read
-again (ENC-1914, krn ENC-1902 option A): `pending` widens like a cold bucket, and at the run's
-start the whole segment is not ingested; this is the one case where no data can depend on the
-request's width, at either edge (`RegionEvaluator.hpp` 5b; ENC-1933). Filter: a bucket is returned when its SPAN overlaps the requested
+again (ENC-1914, krn ENC-1902 option A): `pending` widens like a cold bucket. Between the two
+reads the ledger is also read at every bucket boundary (ENC-1933, `ReplaySource::setBeforeMessage`,
+no extra L1 read), so at the run's start a pending verdict is pinned to its bucket: earlier
+buckets keep their answers, the buckets it can concern are not ingested, and the rest is
+evaluated again as its own region. No data then does not depend on the request's width
+(`RegionEvaluator.hpp` 5c). Filter: a bucket is returned when its SPAN overlaps the requested
 `[lo, hi]` (so one record may be keyed just below `lo`; treaty wording is ENC-1877). Every
 declared key's value is read by name from krn's ENC-1834 carrier `StreamValue::keys`
 (`readOutputKey`, the one place); a declared key with no valid value is a finding. Ranges on
