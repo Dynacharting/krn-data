@@ -10,14 +10,17 @@ It is a report, not a gate (Nick: "this is just experimental").
 - **2026-10-29: identical.** All 176,160 trades match exactly on event time, price, size and
   aggressor, and all 955 one-minute bars are identical.
 - **2026-10-27 and 2026-11-05: every trades-table row matches exactly.** But the MBO side has
-  8 and 11 extra trades. All of them fall in an opening or closing cross message.
+  8 and 11 extra trades. All of them carry the exact event time of an opening or closing
+  cross.
   - Extra volume is 5,101 shares on 10-27 and 1,234 shares on 11-05.
   - One minute bar differs on 10-27 and two on 11-05: the bars of those cross minutes.
-- **Cause: the adapter derives a cross fill as an extra trade.** krn-common's `RecordAdapter`
-  turns each unpaired MBO fill (`F`) inside a cross message into its own trade. Those fills
-  are already inside the cross print, the one `T` row that the trades table also has. So a
-  book-reading tree double-counts the displayed shares filled in a cross. This is a
-  krn-common finding; nothing in krn-data is wrong.
+- **Cause: the adapter derives a cross fill as an extra trade.** At a cross, each displayed
+  order filled in the cross arrives as its own venue message: an MBO fill (`F`) plus a
+  `Delete`, with **no `T`**. krn-common's `RecordAdapter` turns each such F-only message
+  into a trade. Those shares are already inside the cross print, the one `T` row (its own
+  message) that the trades table also has. So a book-reading tree double-counts the
+  displayed shares filled in a cross. This is a krn-common finding; nothing in krn-data is
+  wrong.
 
 ## Method
 
