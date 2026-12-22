@@ -7,6 +7,12 @@ It is a report, not a gate (Nick: "this is just experimental").
 
 ## Verdict
 
+**After ENC-2022 (krn-common `0e8db10`, pinned by ENC-2027): identical on all three days.**
+Every trade matches exactly on event time, price, size and aggressor, with 0 only-MBO and 0
+only-trades, and every one-minute bar is identical. See "After the fix" below.
+
+Before that fix (krn-common `0973da2`, ENC-1777):
+
 - **2026-10-29: identical.** All 176,160 trades match exactly on event time, price, size and
   aggressor, and all 955 one-minute bars are identical.
 - **2026-10-27 and 2026-11-05: every trades-table row matches exactly.** But the MBO side has
@@ -20,7 +26,7 @@ It is a report, not a gate (Nick: "this is just experimental").
   into a trade. Those shares are already inside the cross print, the one `T` row (its own
   message) that the trades table also has. So a book-reading tree double-counts the
   displayed shares filled in a cross. This is a krn-common finding; nothing in krn-data is
-  wrong.
+  wrong. Fixed in krn-common by ENC-2022.
 
 ## Method
 
@@ -30,7 +36,8 @@ is in `MboTradesCheck.hpp`).
 1. **Read both tables out of L1.** One UTC day of each is read through `ClickHouseL1Store`,
    the read path `krn_fill` uses. Both tables must read complete for the day.
 2. **Turn both into the trades the engine sees.** Both sides go through krn-common's own
-   `RecordAdapter`, at the pinned krn-common `0973da2` (engine `074b0e5`):
+   `RecordAdapter`, at the pinned krn-common (engine `074b0e5`): `0973da2` for the
+   "before" numbers, `0e8db10` for "after the fix":
    - `book_events`: grouped into venue messages by `(ts_event, provider_seq)`, then
      `translateMessage`, which pairs each F with a T at the same price and size.
    - `trades`: `translateTrade`, one row at a time.
@@ -47,6 +54,8 @@ Data: Databento XNAS.ITCH NVDA, vendor jobs `XNAS-20261117-4NJAJ5R9RQ` (mbo) and
 
 ## Results
 
+Before the fix (krn-common `0973da2`):
+
 | day (UTC) | book_events rows | messages | MBO-derived trades | trades rows | exact | aggressor differs | near (≤1 ms) | only MBO | only trades | volume, MBO / trades | bars equal / both |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
 | 2026-10-27 | 7,010,872 | 5,496,065 | 155,913 | 155,905 | 155,905 | 0 | 0 | **8** | 0 | 26,143,506 / 26,138,405 | 897 / 898 |
@@ -60,7 +69,27 @@ resting order in the book.
 No trade ever needed pass 2 or pass 3. When the two sides agree, they agree exactly,
 down to the nanosecond event time and the aggressor.
 
-## The differences
+## After the fix (ENC-2027)
+
+krn-common `0e8db10` (#44, ENC-2022) treats an F whose venue message has no T as a book-only
+fill: it updates the book and is not a print. krn-data pins it in ENC-2027 (the engine stays
+`074b0e5`). Same L1, same tool, same three days:
+
+| day (UTC) | MBO-derived trades | trades rows | exact | aggressor differs | near (≤1 ms) | only MBO | only trades | volume, MBO / trades | bars equal / both |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| 2026-10-27 | 155,905 | 155,905 | **155,905** | 0 | 0 | **0** (was 8) | 0 | 26,138,405 / 26,138,405 | **898 / 898** (was 897 / 898) |
+| 2026-10-29 | 176,160 | 176,160 | **176,160** | 0 | 0 | 0 | 0 | 23,372,360 / 23,372,360 | **955 / 955** |
+| 2026-11-05 | 959,298 | 959,298 | **959,298** | 0 | 0 | **0** (was 11) | 0 | 90,742,668 / 90,742,668 | **958 / 958** (was 956 / 958) |
+
+The 19 removed trades are exactly the 19 F-only cross fills listed below, and the volume
+removed is exactly their 5,101 and 1,234 shares. Nothing else moved: 10-29 is unchanged, and
+the trades-table side is unchanged on every day.
+
+Control: the same L1 read by the same tool built at the old pin (`0973da2`, a separate build
+tree with `-DKRN_DATA_KRN_COMMON_COMMIT`) in the same session still prints 8 and 11 only-MBO
+trades, so the change is the pin and not the data or the server.
+
+## The differences (before the fix)
 
 All 19 extra trades carry the event time of one of three crosses:
 
@@ -102,7 +131,8 @@ on 10-27 and 10-29 have no F either: their event time holds the T plus re-added 
 **What a fix would look like (for krn-common, not done here).** Treat an F whose message has
 no T as a book-only fill: it updates the book but is not a print. On these three days
 nothing else would change. Every MBO-derived trade outside these 19 is either a T+F
-pair or a T on its own, and all of them match the table exactly. Filed as ENC-2022.
+pair or a T on its own, and all of them match the table exactly. Filed as ENC-2022, and
+that prediction held: see "After the fix".
 
 ## The check can fail (falsified)
 
